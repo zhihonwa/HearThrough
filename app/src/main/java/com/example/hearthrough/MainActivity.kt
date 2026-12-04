@@ -61,7 +61,8 @@ class MainActivity : Activity() {
         const val KEY_TREE_URIS = "tree_uris"
         const val CACHE_SUBTITLE = "lesson_subtitle.lrc"
         const val CACHE_SUBTITLE_TRANSLATION = "lesson_subtitle_translation.lrc"
-        val SUBTITLE_EXTENSIONS = setOf("lrc", "txt")
+        const val ORIGINAL_SUBTITLE_SUFFIX = ".en.lrc"
+        const val TRANSLATION_SUBTITLE_SUFFIX = ".zh-CN.lrc"
     }
 
     private enum class MaterialTab {
@@ -308,10 +309,7 @@ class MainActivity : Activity() {
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
                     Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
             )
-            putExtra(
-                Intent.EXTRA_MIME_TYPES,
-                arrayOf("text/plain", "text/*", "application/octet-stream")
-            )
+            // 不限制 MIME 类型：.lrc 常被系统识别为未知类型，限制后会导致文件不可选
         }
     }
 
@@ -490,6 +488,9 @@ class MainActivity : Activity() {
             var foundRaw: String? = null
             var foundName: String? = null
             var foundUri: Uri? = null
+            var foundTranslationRaw: String? = null
+            var foundTranslationName: String? = null
+            var foundTranslationUri: Uri? = null
 
             try {
                 val dir = File(cacheDir, CACHE_DIR)
@@ -505,13 +506,23 @@ class MainActivity : Activity() {
                 }
                 loadedName = queryName(uri)
                 loadedFile = target
-                val sibling = findSiblingSubtitle(uri, loadedName)
+                val sibling = findSiblingSubtitle(uri, loadedName, ORIGINAL_SUBTITLE_SUFFIX)
                 if (sibling != null) {
                     val raw = readSubtitleText(sibling.first)
                     if (SubtitleParser.parse(raw).isNotEmpty()) {
                         foundRaw = raw
                         foundName = sibling.second
                         foundUri = sibling.first
+                    }
+                }
+                val translationSibling =
+                    findSiblingSubtitle(uri, loadedName, TRANSLATION_SUBTITLE_SUFFIX)
+                if (translationSibling != null) {
+                    val raw = readSubtitleText(translationSibling.first)
+                    if (SubtitleParser.parse(raw).isNotEmpty()) {
+                        foundTranslationRaw = raw
+                        foundTranslationName = translationSibling.second
+                        foundTranslationUri = translationSibling.first
                     }
                 }
             } catch (e: Exception) {
@@ -530,7 +541,10 @@ class MainActivity : Activity() {
                         restoring = false,
                         subtitleText = foundRaw,
                         subtitleFileName = foundName,
-                        subtitleUri = foundUri
+                        subtitleUri = foundUri,
+                        translationText = foundTranslationRaw,
+                        translationFileName = foundTranslationName,
+                        translationUri = foundTranslationUri
                     )
                     if (foundRaw == null) {
                         pickOriginalSubtitle(auto = true)
@@ -650,17 +664,23 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun findSiblingSubtitle(uri: Uri, audioName: String): Pair<Uri, String>? {
+    /**
+     * 在音频所在目录查找“同名 + 指定后缀”的字幕文件。
+     * 例如音频为 lesson.mp3 时，原文字幕为 lesson.en.lrc、翻译字幕为 lesson.zh-CN.lrc。
+     */
+    private fun findSiblingSubtitle(
+        uri: Uri,
+        audioName: String,
+        suffix: String
+    ): Pair<Uri, String>? {
         val base = baseName(audioName)
         if (base.isBlank()) return null
+        val targetName = base + suffix
         try {
             if (uri.scheme == "file") {
                 val file = uri.path?.let { File(it) } ?: return null
-                val sibling = file.parentFile?.listFiles()?.filter {
-                    it.isFile && extensionOf(it.name) in SUBTITLE_EXTENSIONS &&
-                        subtitleScore(it.name, base) >= 0
-                }?.maxByOrNull {
-                    subtitleScore(it.name, base) * 10 + if (extensionOf(it.name) == "lrc") 1 else 0
+                val sibling = file.parentFile?.listFiles()?.firstOrNull {
+                    it.isFile && it.name.equals(targetName, ignoreCase = true)
                 }
                 return sibling?.let { Uri.fromFile(it) to it.name }
             }
@@ -679,28 +699,21 @@ class MainActivity : Activity() {
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME
             )
-            var bestId: String? = null
-            var bestName: String? = null
-            var bestScore = -1
+            var foundId: String? = null
+            var foundName: String? = null
             contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
                 while (cursor.moveToNext()) {
                     val id = cursor.getString(0) ?: continue
                     val name = cursor.getString(1) ?: continue
-                    if (name.equals(audioName, ignoreCase = true)) continue
-                    val extension = extensionOf(name)
-                    if (extension !in SUBTITLE_EXTENSIONS) continue
-                    val score = subtitleScore(name, base)
-                    if (score < 0) continue
-                    val weighted = score * 10 + if (extension == "lrc") 1 else 0
-                    if (weighted > bestScore) {
-                        bestScore = weighted
-                        bestId = id
-                        bestName = name
+                    if (name.equals(targetName, ignoreCase = true)) {
+                        foundId = id
+                        foundName = name
+                        break
                     }
                 }
             }
-            val id = bestId ?: return null
-            val name = bestName ?: return null
+            val id = foundId ?: return null
+            val name = foundName ?: return null
             return if (tree != null) {
                 DocumentsContract.buildDocumentUriUsingTree(tree, id) to name
             } else {
@@ -709,11 +722,6 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
             return null
         }
-    }
-
-    private fun subtitleScore(name: String, audioBase: String): Int {
-        val candidateBase = baseName(name)
-        return if (candidateBase.equals(audioBase, ignoreCase = true)) 10_000 else -1
     }
 
     private fun findAuthorizedTree(documentId: String): Uri? {
@@ -800,7 +808,10 @@ class MainActivity : Activity() {
         restoring: Boolean,
         subtitleText: String?,
         subtitleFileName: String?,
-        subtitleUri: Uri? = null
+        subtitleUri: Uri? = null,
+        translationText: String? = null,
+        translationFileName: String? = null,
+        translationUri: Uri? = null
     ) {
         if (!loadPlayer(file)) {
             refreshUi()
@@ -859,6 +870,13 @@ class MainActivity : Activity() {
             } else {
                 clearTranslationSubtitle()
             }
+        } else if (loadedSubtitle && translationText != null && translationFileName != null) {
+            applyTranslationSubtitleInternal(
+                translationText,
+                translationFileName,
+                persist = true,
+                uri = translationUri
+            )
         } else {
             clearTranslationSubtitle()
         }
