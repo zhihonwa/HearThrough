@@ -42,7 +42,7 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v${APP_VERSION}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v${APP_VERSION}-debug.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

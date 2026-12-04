@@ -4,7 +4,7 @@
 
 所有音频和字幕都在设备本地处理，不会上传到服务器。
 
-当前版本：**v1.13**
+当前版本：**v1.14**
 
 ## 功能特性
 
@@ -86,7 +86,7 @@ app/build/outputs/apk/debug/app-debug.apk
 按项目约定复制到 `dist/`：
 
 ```bash
-cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.13-debug.apk"
+cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.14-debug.apk"
 ```
 
 版本号以 `app/build.gradle.kts` 中的 `versionName` 为准，同时保持 `app/src/main/res/values/strings.xml` 中的 `version_label` 和关于弹窗版本号一致。
@@ -98,15 +98,15 @@ cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.13-debug.apk"
 推送版本 tag 会自动触发构建：
 
 ```bash
-git tag v1.13
-git push origin v1.13
+git tag v1.14
+git push origin v1.14
 ```
 
 工作流会：
 
 1. 读取 `app/build.gradle.kts` 中的 `versionName`。
 2. 构建 debug APK。
-3. 将 APK 重命名为 `听透-v{versionName}.apk`，例如 `听透-v1.13.apk`。
+3. 将 APK 重命名为 `听透-v{versionName}-debug.apk`，例如 `听透-v1.14-debug.apk`。
 4. 上传构建产物到 Actions Artifact。
 5. 创建对应的 GitHub Release 并附带 APK。
 

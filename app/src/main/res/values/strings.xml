@@ -76,10 +76,10 @@
     <string name="status_loop_on">已开启本段循环</string>
     <string name="status_loop_off">已关闭本段循环</string>
     <string name="status_seek_paragraph">已切换到第 %1$d 段</string>
-    <string name="version_label">v1.13</string>
+    <string name="version_label">v1.14</string>
     <string name="version_content_description">关于 听透/HearThrough</string>
     <string name="about_title">关于 听透/HearThrough</string>
-    <string name="about_message">听透/HearThrough 是一款专注外语精听的本地应用。它把音频按段落拆分，带你完成：盲听 → 原文对照 → 双语对照 → 回到盲听复测，直到真正听透。\n\n所有练习都在设备本地完成，不会上传音频。\n\n小提示：当前版本仅支持 MP3 音频与 LRC 字幕文件。\n\n版本 v1.13\n作者：zhihonwa</string>
+    <string name="about_message">听透/HearThrough 是一款专注外语精听的本地应用。它把音频按段落拆分，带你完成：盲听 → 原文对照 → 双语对照 → 回到盲听复测，直到真正听透。\n\n所有练习都在设备本地完成，不会上传音频。\n\n小提示：当前版本仅支持 MP3 音频与 LRC 字幕文件。\n\n版本 v1.14\n作者：zhihonwa</string>
     <string name="about_ok">知道了</string>
     <string name="edit_title">编辑第 %1$d 段字幕</string>
     <string name="edit_start_time">起始</string>
