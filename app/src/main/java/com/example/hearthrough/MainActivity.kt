@@ -15,8 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
-import android.text.Editable
-import android.text.TextWatcher
+
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -60,9 +59,9 @@ class MainActivity : Activity() {
         const val KEY_STORAGE_PROMPTED = "storage_prompted"
         const val KEY_NOTIFICATION_PROMPTED = "notification_prompted"
         const val KEY_TREE_URIS = "tree_uris"
-        const val CACHE_SUBTITLE = "lesson_subtitle.srt"
-        const val CACHE_SUBTITLE_TRANSLATION = "lesson_subtitle_translation.srt"
-        val SUBTITLE_EXTENSIONS = setOf("srt", "vtt", "ass", "ssa", "sub", "txt")
+        const val CACHE_SUBTITLE = "lesson_subtitle.lrc"
+        const val CACHE_SUBTITLE_TRANSLATION = "lesson_subtitle_translation.lrc"
+        val SUBTITLE_EXTENSIONS = setOf("lrc", "txt")
     }
 
     private enum class MaterialTab {
@@ -311,7 +310,7 @@ class MainActivity : Activity() {
             )
             putExtra(
                 Intent.EXTRA_MIME_TYPES,
-                arrayOf("application/x-subrip", "text/plain", "text/*", "application/octet-stream")
+                arrayOf("text/plain", "text/*", "application/octet-stream")
             )
         }
     }
@@ -547,7 +546,7 @@ class MainActivity : Activity() {
 
         Thread {
             var error: String? = null
-            var loadedName = "subtitle.srt"
+            var loadedName = "subtitle.lrc"
             var raw: String? = null
 
             try {
@@ -594,7 +593,7 @@ class MainActivity : Activity() {
 
         Thread {
             var error: String? = null
-            var loadedName = "translation.srt"
+            var loadedName = "translation.lrc"
             var raw: String? = null
 
             try {
@@ -661,7 +660,7 @@ class MainActivity : Activity() {
                     it.isFile && extensionOf(it.name) in SUBTITLE_EXTENSIONS &&
                         subtitleScore(it.name, base) >= 0
                 }?.maxByOrNull {
-                    subtitleScore(it.name, base) * 10 + if (extensionOf(it.name) == "srt") 1 else 0
+                    subtitleScore(it.name, base) * 10 + if (extensionOf(it.name) == "lrc") 1 else 0
                 }
                 return sibling?.let { Uri.fromFile(it) to it.name }
             }
@@ -692,7 +691,7 @@ class MainActivity : Activity() {
                     if (extension !in SUBTITLE_EXTENSIONS) continue
                     val score = subtitleScore(name, base)
                     if (score < 0) continue
-                    val weighted = score * 10 + if (extension == "srt") 1 else 0
+                    val weighted = score * 10 + if (extension == "lrc") 1 else 0
                     if (weighted > bestScore) {
                         bestScore = weighted
                         bestId = id
@@ -914,7 +913,7 @@ class MainActivity : Activity() {
         presetMaterials: List<ParagraphMaterial>? = null,
         uri: Uri? = null
     ): Boolean {
-        val paragraphs = SubtitleParser.parse(raw)
+        val paragraphs = SubtitleParser.parse(raw, durationMs)
         if (paragraphs.isEmpty()) return false
         val wasMissing = subtitleParagraphs.isEmpty()
 
@@ -937,7 +936,7 @@ class MainActivity : Activity() {
             val stored = readStoredMaterials(paragraphCount)
             materials.addAll(stored ?: buildSubtitleMaterials(paragraphs))
         }
-        syncParagraphTimingsFromMaterials()
+        recomputeParagraphTimings()
         etSubtitle.setText(name)
 
         if (persist) {
@@ -1004,7 +1003,7 @@ class MainActivity : Activity() {
         val name = prefs.getString(KEY_LAST_SUBTITLE_NAME, null) ?: return null
         return try {
             val raw = file.readText()
-            if (SubtitleParser.parse(raw).isEmpty()) null else raw to name
+            if (SubtitleParser.parse(raw, durationMs).isEmpty()) null else raw to name
         } catch (_: Exception) {
             null
         }
@@ -1016,7 +1015,7 @@ class MainActivity : Activity() {
         persist: Boolean,
         uri: Uri? = null
     ): Boolean {
-        val paragraphs = SubtitleParser.parse(raw)
+        val paragraphs = SubtitleParser.parse(raw, durationMs)
         if (paragraphs.isEmpty()) return false
         if (uri != null) {
             translationSubtitleUri = uri
@@ -1096,7 +1095,7 @@ class MainActivity : Activity() {
         val name = prefs.getString(KEY_LAST_TRANSLATION_SUBTITLE_NAME, null) ?: return null
         return try {
             val raw = file.readText()
-            if (SubtitleParser.parse(raw).isEmpty()) null else raw to name
+            if (SubtitleParser.parse(raw, durationMs).isEmpty()) null else raw to name
         } catch (_: Exception) {
             null
         }
@@ -1182,23 +1181,32 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun syncParagraphTimingsFromMaterials() {
+    /**
+     * LRC 只有开始时间。此处根据每段的开始时间重新派生结束时间：
+     * 当前段结束于下一段的开始时间，最后一段结束于音频总时长（或默认尾部时长）。
+     */
+    private fun recomputeParagraphTimings() {
+        if (materials.isEmpty() || subtitleParagraphs.isEmpty()) return
         if (materials.size != subtitleParagraphs.size) return
-        subtitleParagraphs = subtitleParagraphs.mapIndexed { index, paragraph ->
-            val material = materials[index]
-            if (material.startMs >= 0L && material.endMs > material.startMs) {
-                paragraph.copy(startMs = material.startMs, endMs = material.endMs)
+        val size = subtitleParagraphs.size
+        val updated = subtitleParagraphs.toMutableList()
+        for (i in 0 until size) {
+            val start = materials[i].startMs.takeIf { it >= 0L } ?: updated[i].startMs
+            val end = if (i < size - 1) {
+                materials[i + 1].startMs.takeIf { it >= 0L } ?: updated[i + 1].startMs
             } else {
-                paragraph
-            }
+                durationMs.takeIf { it > start } ?: (start + 5_000L)
+            }.coerceAtLeast(start + 200L)
+            updated[i] = updated[i].copy(startMs = start, endMs = end)
+            materials[i] = materials[i].copy(startMs = start, endMs = end)
         }
+        subtitleParagraphs = updated
     }
 
-    private fun updateParagraphTiming(index: Int, startMs: Long, endMs: Long) {
-        val paragraph = subtitleParagraphs.getOrNull(index) ?: return
-        val updated = subtitleParagraphs.toMutableList()
-        updated[index] = paragraph.copy(startMs = startMs, endMs = endMs)
-        subtitleParagraphs = updated
+    private fun updateParagraphStart(index: Int, startMs: Long) {
+        val material = materials.getOrNull(index) ?: return
+        materials[index] = material.copy(startMs = startMs)
+        recomputeParagraphTimings()
     }
 
     private fun updateParagraphContent(index: Int, text: String) {
@@ -1208,10 +1216,19 @@ class MainActivity : Activity() {
         subtitleParagraphs = updated
     }
 
-    private fun updateTranslationParagraph(index: Int, text: String, startMs: Long, endMs: Long) {
+    private fun updateTranslationParagraph(index: Int, text: String, startMs: Long) {
         val paragraph = translationParagraphs.getOrNull(index) ?: return
         val updated = translationParagraphs.toMutableList()
-        updated[index] = paragraph.copy(text = text, startMs = startMs, endMs = endMs)
+        updated[index] = paragraph.copy(text = text, startMs = startMs, endMs = startMs)
+        for (i in updated.indices) {
+            val start = updated[i].startMs
+            val end = if (i < updated.lastIndex) {
+                updated[i + 1].startMs
+            } else {
+                durationMs.takeIf { it > start } ?: (start + 5_000L)
+            }.coerceAtLeast(start + 200L)
+            updated[i] = updated[i].copy(endMs = end)
+        }
         translationParagraphs = updated
     }
 
@@ -1242,7 +1259,7 @@ class MainActivity : Activity() {
         val targetUri = subtitleUri ?: savedSubtitleUri
         val targetFile = if (targetUri == null) savedSubtitleFile else null
         if (targetUri == null && targetFile == null) return false
-        val raw = buildOriginalSubtitleSrt()
+        val raw = buildOriginalSubtitleLrc()
         if (raw.isBlank()) return false
         if (!writeSubtitleTarget(targetUri, targetFile, raw)) return false
         subtitleRaw = raw
@@ -1252,7 +1269,7 @@ class MainActivity : Activity() {
 
     private fun persistTranslationSubtitle(): Boolean {
         val target = translationSubtitleUri ?: return false
-        val raw = buildTranslationSubtitleSrt()
+        val raw = buildTranslationSubtitleLrc()
         if (raw.isBlank()) return false
         if (!writeSubtitleTarget(target, null, raw)) return false
         translationSubtitleRaw = raw
@@ -1321,7 +1338,11 @@ class MainActivity : Activity() {
         prefs.edit().putString(materialKey(), array.toString()).apply()
     }
 
-    private fun buildSubtitleSrt(
+    /**
+     * 生成 LRC 字幕文本。LRC 每行格式为 `[mm:ss.xxx]歌词文本`，只记录开始时间，
+     * 不写结束时间，也不再使用分段标记（一行即一段）。
+     */
+    private fun buildSubtitleLrc(
         items: List<ParagraphMaterial>,
         totalMs: Long,
         translation: Boolean = false
@@ -1338,17 +1359,10 @@ class MainActivity : Activity() {
         val duration = totalMs.coerceAtLeast(layoutCount * 200L)
         val segment = duration / layoutCount
         val builder = StringBuilder()
-        for (entryIndex in entries.indices) {
-            val (index, material) = entries[entryIndex]
+        for ((index, material) in entries) {
             val fallbackStart = index * segment
-            val fallbackEnd = if (index == layoutCount - 1) duration else (index + 1) * segment
-            val safeStart = (material.startMs.takeIf { it >= 0L } ?: fallbackStart)
+            val start = (material.startMs.takeIf { it >= 0L } ?: fallbackStart)
                 .coerceIn(0L, (duration - 200L).coerceAtLeast(0L))
-            val end = (material.endMs.takeIf { it > safeStart } ?: fallbackEnd)
-                .coerceIn(
-                    safeStart + 200L,
-                    duration.coerceAtLeast(safeStart + 200L)
-                )
             val text = if (translation) {
                 material.translation
             } else {
@@ -1356,37 +1370,26 @@ class MainActivity : Activity() {
                     ?: material.translation.takeIf { it.isNotBlank() }
                     ?: getString(R.string.custom_paragraph_placeholder, index + 1)
             }
-            builder.append(entryIndex + 1)
+            val singleLine = text.replace('\n', ' ').replace('\r', ' ').trim()
+            builder.append('[')
+            builder.append(formatLrcTime(start))
+            builder.append(']')
+            builder.append(singleLine)
             builder.append('\n')
-            builder.append(formatSrtTime(safeStart))
-            builder.append(" --> ")
-            builder.append(formatSrtTime(end))
-            builder.append('\n')
-            builder.append(text)
-            builder.append("\n\n")
-            if (entryIndex < entries.lastIndex) {
-                builder.append(SubtitleParser.SEGMENT_MARKER)
-                builder.append("\n\n")
-            }
         }
         return builder.toString()
     }
 
-    private fun buildOriginalSubtitleSrt(): String {
-        return buildSubtitleSrt(materials, durationMs, translation = false)
+    private fun buildOriginalSubtitleLrc(): String {
+        return buildSubtitleLrc(materials, durationMs, translation = false)
     }
 
-    private fun buildTranslationSubtitleSrt(): String {
-        return buildSubtitleSrt(materials, durationMs, translation = true)
+    private fun buildTranslationSubtitleLrc(): String {
+        return buildSubtitleLrc(materials, durationMs, translation = true)
     }
 
-    private fun formatSrtTime(ms: Long): String {
-        val safe = ms.coerceAtLeast(0L)
-        val hours = safe / 3_600_000L
-        val minutes = (safe / 60_000L) % 60L
-        val seconds = (safe / 1_000L) % 60L
-        val millis = safe % 1_000L
-        return String.format(Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
+    private fun formatLrcTime(ms: Long): String {
+        return formatEditTime(ms)
     }
 
     private fun formatEditTime(ms: Long): String {
@@ -1448,7 +1451,7 @@ class MainActivity : Activity() {
                 DocumentsContract.createDocument(
                     contentResolver,
                     parentUri,
-                    "application/x-subrip",
+                    "text/plain",
                     name
                 )
             }
@@ -1489,7 +1492,7 @@ class MainActivity : Activity() {
                 DocumentsContract.createDocument(
                     contentResolver,
                     parentUri,
-                    "application/x-subrip",
+                    "text/plain",
                     name
                 )
             }
@@ -1578,13 +1581,14 @@ class MainActivity : Activity() {
 
     private fun refreshCustomSubtitle(preserveState: Boolean) {
         if (!subtitleFromScratch || materials.isEmpty()) return
-        val raw = buildSubtitleSrt(materials, durationMs)
-        val paragraphs = SubtitleParser.parse(raw)
+        val raw = buildSubtitleLrc(materials, durationMs)
+        val paragraphs = SubtitleParser.parse(raw, durationMs)
         if (paragraphs.isEmpty()) return
         subtitleRaw = raw
         subtitleParagraphs = paragraphs
         paragraphCount = paragraphs.size
         currentParagraph = currentParagraph.coerceIn(0, (paragraphCount - 1).coerceAtLeast(0))
+        recomputeParagraphTimings()
         if (!preserveState) {
                 activeTabs.clear()
         }
@@ -2017,7 +2021,7 @@ class MainActivity : Activity() {
         var baseline = ""
         var pendingExit = false
         var creationSavedViaDialog = false
-        var previousEnd: Long? = null
+
         var playPauseTicker: Runnable? = null
 
         val container = LinearLayout(this).apply {
@@ -2071,7 +2075,7 @@ class MainActivity : Activity() {
             return input
         }
 
-        fun addTimeRow(label: String, value: Long, withGet: Boolean): Pair<EditText, TextView?> {
+        fun addTimeRow(label: String, value: Long): EditText {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -2107,29 +2111,6 @@ class MainActivity : Activity() {
                 input,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
-            val getView = if (withGet) {
-                TextView(this).apply {
-                    text = getString(R.string.edit_get_previous)
-                    setTextColor(getColor(R.color.secondary_text))
-                    textSize = 13f
-                    setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-                    gravity = Gravity.CENTER
-                    setPadding(dp(10), dp(7), dp(4), dp(7))
-                    isClickable = true
-                    isFocusable = true
-                }
-            } else {
-                null
-            }
-            if (getView != null) {
-                row.addView(
-                    getView,
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { leftMargin = dp(8) }
-                )
-            }
             container.addView(
                 row,
                 LinearLayout.LayoutParams(
@@ -2137,7 +2118,7 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(8) }
             )
-            return input to getView
+            return input
         }
 
         val navRow = LinearLayout(this).apply {
@@ -2183,8 +2164,7 @@ class MainActivity : Activity() {
             ).apply { bottomMargin = dp(4) }
         )
 
-        val (etStart, getPrevious) = addTimeRow(getString(R.string.edit_start_time), 0L, true)
-        val (etEnd, _) = addTimeRow(getString(R.string.edit_end_time), 0L, false)
+        val etStart = addTimeRow(getString(R.string.edit_start_time), 0L)
 
         val lbOriginal = addLabel(getString(R.string.edit_original_with_name, subtitleName.ifBlank { "-" }))
         val etOriginal = addInput("", "", 5)
@@ -2204,12 +2184,6 @@ class MainActivity : Activity() {
             .setPositiveButton(R.string.back, null)
             .create()
 
-        fun previousEndFor(target: Int): Long? {
-            if (target <= 0) return null
-            return materials.getOrNull(target - 1)?.endMs?.takeIf { it >= 0L }
-                ?: subtitleParagraphs.getOrNull(target - 1)?.endMs
-        }
-
         fun defaultStartFor(target: Int): Long {
             val material = materials.getOrNull(target)
             val paragraph = subtitleParagraphs.getOrNull(target)
@@ -2218,29 +2192,12 @@ class MainActivity : Activity() {
                 ?: 0L
         }
 
-        fun defaultEndFor(target: Int, start: Long): Long {
-            val material = materials.getOrNull(target)
-            val paragraph = subtitleParagraphs.getOrNull(target)
-            return material?.endMs?.takeIf { it > start }
-                ?: paragraph?.endMs?.takeIf { it > start }
-                ?: if (durationMs > start) durationMs else start + 5_000L
-        }
-
         fun snapshot(): String {
             return listOf(
                 etStart.text.toString().trim(),
-                etEnd.text.toString().trim(),
                 etOriginal.text.toString().trim(),
                 etTranslation.text.toString().trim()
             ).joinToString("\u0000")
-        }
-
-        fun updateGetPrevious() {
-            val getView = getPrevious ?: return
-            val enabled = previousEnd != null &&
-                parseEditTimeInput(etStart.text.toString()) != previousEnd
-            getView.isEnabled = enabled
-            getView.alpha = if (enabled) 1f else 0.4f
         }
 
         fun refreshFields() {
@@ -2248,10 +2205,7 @@ class MainActivity : Activity() {
             index = index.coerceIn(0, (count - 1).coerceAtLeast(0))
             val material = materials.getOrNull(index) ?: ParagraphMaterial("", "", emptyList())
             val start = defaultStartFor(index)
-            val end = defaultEndFor(index, start)
-            previousEnd = previousEndFor(index)
             etStart.setText(formatEditTime(start))
-            etEnd.setText(formatEditTime(end))
             etOriginal.setText(material.original)
             etTranslation.setText(material.translation)
             lbOriginal.text = getString(
@@ -2272,7 +2226,6 @@ class MainActivity : Activity() {
             btnNavNext.isEnabled = !creating && index < paragraphCount - 1
             dialog.setTitle(getString(R.string.edit_title, index + 1))
             baseline = snapshot()
-            updateGetPrevious()
         }
 
         fun handleCreationSaved() {
@@ -2307,14 +2260,13 @@ class MainActivity : Activity() {
                 pendingExit = false
                 return false
             }
-            val endMs = parseEditTimeInput(etEnd.text.toString())
-            if (endMs == null) {
-                etEnd.error = getString(R.string.edit_time_invalid)
-                pendingExit = false
-                return false
-            }
-            if (endMs <= startMs) {
-                etEnd.error = getString(R.string.edit_time_order)
+            // LRC 只有开始时间：校验时间必须晚于上一段、早于下一段
+            val prevStart = materials.getOrNull(index - 1)?.startMs?.takeIf { it >= 0L }
+            val nextStart = materials.getOrNull(index + 1)?.startMs?.takeIf { it >= 0L }
+            if ((prevStart != null && startMs <= prevStart) ||
+                (nextStart != null && startMs >= nextStart)
+            ) {
+                etStart.error = getString(R.string.edit_time_order)
                 pendingExit = false
                 return false
             }
@@ -2323,7 +2275,7 @@ class MainActivity : Activity() {
                 etTranslation.text.toString().trim(),
                 materials.getOrNull(index)?.keywords ?: emptyList(),
                 startMs,
-                endMs
+                -1L
             )
             ensureMaterialSlots(index)
             materials[index] = updated
@@ -2345,9 +2297,9 @@ class MainActivity : Activity() {
                 return false
             }
 
-            updateParagraphTiming(index, startMs, endMs)
+            updateParagraphStart(index, startMs)
             updateParagraphContent(index, updated.original)
-            updateTranslationParagraph(index, updated.translation, startMs, endMs)
+            updateTranslationParagraph(index, updated.translation, startMs)
 
             val originalSaved = persistOriginalSubtitle()
             var translationSaved = true
@@ -2435,31 +2387,6 @@ class MainActivity : Activity() {
                 .show()
         }
 
-        etStart.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
-            }
-
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-            }
-
-            override fun afterTextChanged(s: Editable?) {
-                updateGetPrevious()
-            }
-        })
-        if (getPrevious != null) {
-            val getView = getPrevious
-            getView.setOnClickListener {
-                val target = previousEnd ?: return@setOnClickListener
-                if (!getView.isEnabled) return@setOnClickListener
-                etStart.setText(formatEditTime(target))
-                etStart.setSelection(etStart.text.length)
-                val currentEnd = parseEditTimeInput(etEnd.text.toString())
-                if (currentEnd == null || currentEnd <= target) {
-                    etEnd.setText(formatEditTime(target + 5_000L))
-                    etEnd.setSelection(etEnd.text.length)
-                }
-            }
-        }
 
         btnNavPrev.setOnClickListener { requestNavigate(-1) }
         btnNavNext.setOnClickListener { requestNavigate(1) }
@@ -2509,18 +2436,18 @@ class MainActivity : Activity() {
 
     private fun defaultSubtitleName(): String {
         val base = baseName(sourceName)
-        return if (base.isBlank()) "subtitle.srt" else "$base.srt"
+        return if (base.isBlank()) "subtitle.lrc" else "$base.lrc"
     }
 
     private fun defaultTranslationSubtitleName(): String {
         val base = baseName(sourceName)
-        return if (base.isBlank()) "translation_zh.srt" else "${base}_zh.srt"
+        return if (base.isBlank()) "translation_zh.lrc" else "${base}_zh.lrc"
     }
 
     private fun normalizeSubtitleName(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
-        return if (extensionOf(trimmed).isBlank()) "$trimmed.srt" else trimmed
+        return if (extensionOf(trimmed).isBlank()) "$trimmed.lrc" else trimmed
     }
 
     private fun showSaveSubtitleDialog(
@@ -2692,7 +2619,7 @@ class MainActivity : Activity() {
             materials.add(ParagraphMaterial("", "", emptyList()))
         }
         val preset = materials.toList()
-        val raw = buildSubtitleSrt(preset, durationMs)
+        val raw = buildSubtitleLrc(preset, durationMs)
         if (!saveSubtitleFile(name, raw)) {
             status(getString(R.string.status_save_failed_generic))
             showSaveFailureDialog()
@@ -2730,7 +2657,7 @@ class MainActivity : Activity() {
     }
 
     private fun finishCreateTranslation(name: String): Boolean {
-        val raw = buildTranslationSubtitleSrt()
+        val raw = buildTranslationSubtitleLrc()
         if (raw.isBlank()) {
             status(getString(R.string.empty_material))
             return false
@@ -2744,7 +2671,7 @@ class MainActivity : Activity() {
         translationSubtitleUri = target
         translationSubtitleName = name
         translationSubtitleRaw = raw
-        translationParagraphs = SubtitleParser.parse(raw)
+        translationParagraphs = SubtitleParser.parse(raw, durationMs)
         etSubtitleTranslation.setText(name)
         cacheTranslationSubtitle(raw, name)
         prefs.edit()

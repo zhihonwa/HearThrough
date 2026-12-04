@@ -4,7 +4,7 @@
 
 所有音频和字幕都在设备本地处理，不会上传到服务器。
 
-当前版本：**v1.11**
+当前版本：**v1.13**
 
 ## 功能特性
 
@@ -19,12 +19,12 @@
 - **段落循环**：单段循环播放，方便反复精听。
 - **后台播放**：切换到其他应用后仍可继续播放，并显示播放通知。
 - **字幕编辑**：
-  - 编辑当前段落的起始时间、结束时间、原文和翻译。
+  - 编辑当前段落的起始时间、原文和翻译。
+  - LRC 只记录开始时间，结束时间由下一段的开始时间自动推导，无需手动填写。
   - 时间格式为 `分:秒.毫秒`，例如 `06:24.265`。
-  - 支持一键获取上一段结束时间。
   - 支持在编辑页直接播放 / 暂停当前音频，边听边改。
   - 未保存修改时切换段落或退出会提示保存。
-- **字幕保存**：可将分段结果保存为 SRT 字幕，默认保存在音频所在文件夹。
+- **字幕保存**：可将分段结果保存为 LRC 字幕，默认保存在音频所在文件夹。
 - **自动查找字幕**：选择音频后，会在音频所在文件夹中尝试匹配同名字幕文件。
 - **最近文件恢复**：重新打开应用时自动恢复上次选择的音频和字幕。
 
@@ -43,7 +43,7 @@ Android 13 及以上系统会请求通知权限，用于后台播放通知。若
 ## 支持的格式
 
 - 音频：MP3
-- 字幕：SRT
+- 字幕：LRC（Lyrics）
 
 编辑页中的时间使用 `分:秒.毫秒` 格式，例如：
 
@@ -51,16 +51,17 @@ Android 13 及以上系统会请求通知权限，用于后台播放通知。若
 06:24.265
 ```
 
-保存到 SRT 文件时使用标准 SRT 时间格式：
+保存到 LRC 文件时使用 LRC 时间标签格式（只记录开始时间）：
 
 ```text
-00:06:24,265 --> 00:06:28,900
+[06:24.265]某一句字幕文本
 ```
 
 字幕分段规则：
 
-- 如果字幕中包含应用写入的 `---分段标记---`，会按标记分段。
-- 如果没有分段标记，会根据时间间隔、单段时长和文本长度自动合并为适合练习的段落。
+- LRC 每一行 `[时间]文本` 即一个练习段落。
+- LRC 只有开始时间，段落结束时间由下一段的开始时间自动推导，最后一段以音频总时长为结束。
+- 不再使用 `---分段标记---`，也不再按时间间隔 / 文本长度自动合并。
 
 ## 本地构建
 
@@ -85,7 +86,7 @@ app/build/outputs/apk/debug/app-debug.apk
 按项目约定复制到 `dist/`：
 
 ```bash
-cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.11-debug.apk"
+cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.13-debug.apk"
 ```
 
 版本号以 `app/build.gradle.kts` 中的 `versionName` 为准，同时保持 `app/src/main/res/values/strings.xml` 中的 `version_label` 和关于弹窗版本号一致。
@@ -97,15 +98,15 @@ cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.11-debug.apk"
 推送版本 tag 会自动触发构建：
 
 ```bash
-git tag v1.11
-git push origin v1.11
+git tag v1.13
+git push origin v1.13
 ```
 
 工作流会：
 
 1. 读取 `app/build.gradle.kts` 中的 `versionName`。
 2. 构建 debug APK。
-3. 将 APK 重命名为 `听透-v{versionName}.apk`，例如 `听透-v1.11.apk`。
+3. 将 APK 重命名为 `听透-v{versionName}.apk`，例如 `听透-v1.13.apk`。
 4. 上传构建产物到 Actions Artifact。
 5. 创建对应的 GitHub Release 并附带 APK。
 
@@ -121,7 +122,7 @@ git push origin v1.11
 │       ├── AndroidManifest.xml
 │       ├── java/com/example/hearthrough/
 │       │   ├── MainActivity.kt          # 主界面、播放控制、字幕编辑与保存
-│       │   ├── SubtitleParser.kt        # SRT / 时间轴解析与分段
+│       │   ├── SubtitleParser.kt        # LRC / 时间轴解析与分段
 │       │   ├── Lesson.kt                # 段落材料与示例内容
 │       │   └── PlaybackService.kt       # 后台播放通知与 WakeLock
 │       └── res/                         # 布局、样式、颜色和字符串资源
@@ -141,6 +142,6 @@ git push origin v1.11
 ## 已知限制
 
 - 当前音频仅支持 MP3。
-- 当前字幕以 SRT 为主。
+- 当前字幕使用 LRC 格式。
 - 整篇模式下不支持直接编辑字幕，请切换到段落模式后逐段编辑。
 - 保存字幕需要音频所在文件夹的写入权限；若权限失效，需要重新授权文件夹。
