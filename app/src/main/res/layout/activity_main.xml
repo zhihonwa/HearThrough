@@ -83,15 +83,15 @@
                 android:id="@+id/tvContent"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:lineSpacingExtra="6dp"
+                android:lineSpacingExtra="4dp"
                 android:minHeight="60dp"
                 android:text="@string/blind_mode"
                 android:textColor="@color/text_secondary"
-                android:textSize="17sp" />
+                android:textSize="15sp" />
         </ScrollView>
     </LinearLayout>
 
-    <!-- 原文 / 翻译 / 对照 切换 -->
+    <!-- 原文 / 对照 切换 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -121,14 +121,7 @@
             android:layout_weight="1"
             android:text="@string/tab_original" />
 
-        <Button
-            android:id="@+id/btnTranslation"
-            style="@style/Widget.Hear.Tab"
-            android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:text="@string/tab_translation" />
+        
 
         <Button
             android:id="@+id/btnCompare"

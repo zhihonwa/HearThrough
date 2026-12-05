@@ -1,16 +1,16 @@
 # 听透 / HearThrough
 
-听透是一款专注外语精听的本地 Android 应用。它把音频按字幕段落拆分，带你完成「盲听 → 原文 → 双语 → 复测」的练习流程，直到真正听透一段内容。
+听透是一款专注外语精听的本地 Android 应用。它把 LRC 字幕与音频同步显示，带你以「盲听 → 原文 / 对照」的方式反复聆听，直到真正听透。
 
 所有音频和字幕都在设备本地处理，不会上传到服务器。
 
-当前版本：**v1.14**
+当前版本：**v1.15**
 
 ## 功能特性
 
 - **整篇连播**：不按段落拆开，整篇连贯播放；默认持续循环，直到用户主动暂停。
-- **盲听**：未选择「原文 / 翻译 / 对照」时，只播放音频、不显示字幕，先抓住大意与语气。
-- **字幕对照**：支持原文、翻译、双语对照三种显示方式。
+- **盲听**：未选择「原文 / 对照」时，只播放音频、不显示字幕，先抓住大意与语气。
+- **字幕对照**：支持原文与双语对照两种显示方式。
 - **卡拉 OK 字幕**：字幕框置顶显示全部字幕，随播放按句向上滚动，并高亮当前播放的句子。
 - **后台播放**：切换到其他应用后仍可继续播放，并显示播放通知。
 - **自动查找字幕**：选择音频后，会在音频所在文件夹中尝试匹配同名字幕。
@@ -21,7 +21,7 @@
 1. 打开应用，点击「音频」选择 MP3 文件。
 2. 应用会尝试自动匹配同名字幕；也可以手动选择原文字幕和翻译字幕。
 3. 点击「播放」开始整篇聆听；未选择任何字幕按钮时进入盲听状态。
-4. 需要对照时，点选「原文 / 翻译 / 对照」，字幕会随音频滚动并高亮当前句。
+4. 需要对照时，点选「原文 / 对照」，字幕会随音频滚动并高亮当前句。
 5. 随时点击「暂停」停止播放；再次点击「播放」继续。
 
 Android 13 及以上系统会请求通知权限，用于后台播放通知。若部分手机在后台停止播放，请在系统设置中允许本应用后台运行或关闭电池优化。
@@ -31,13 +31,7 @@ Android 13 及以上系统会请求通知权限，用于后台播放通知。若
 - 音频：MP3
 - 字幕：LRC（Lyrics）
 
-编辑页中的时间使用 `分:秒.毫秒` 格式，例如：
-
-```text
-06:24.265
-```
-
-保存到 LRC 文件时使用 LRC 时间标签格式（只记录开始时间）：
+LRC 字幕使用时间标签格式（只记录开始时间）：
 
 ```text
 [06:24.265]某一句字幕文本
@@ -72,7 +66,7 @@ app/build/outputs/apk/debug/app-debug.apk
 按项目约定复制到 `dist/`：
 
 ```bash
-cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.14-debug.apk"
+cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.15-debug.apk"
 ```
 
 版本号以 `app/build.gradle.kts` 中的 `versionName` 为准，同时保持 `app/src/main/res/values/strings.xml` 中的 `version_label` 和关于弹窗版本号一致。
@@ -84,15 +78,15 @@ cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.14-debug.apk"
 推送版本 tag 会自动触发构建：
 
 ```bash
-git tag v1.14
-git push origin v1.14
+git tag v1.15
+git push origin v1.15
 ```
 
 工作流会：
 
 1. 读取 `app/build.gradle.kts` 中的 `versionName`。
 2. 构建 debug APK。
-3. 将 APK 重命名为 `听透-v{versionName}-debug.apk`，例如 `听透-v1.14-debug.apk`。
+3. 将 APK 重命名为 `听透-v{versionName}-debug.apk`，例如 `听透-v1.15-debug.apk`。
 4. 上传构建产物到 Actions Artifact。
 5. 创建对应的 GitHub Release 并附带 APK。
 
@@ -107,7 +101,7 @@ git push origin v1.14
 │   └── src/main/
 │       ├── AndroidManifest.xml
 │       ├── java/com/example/hearthrough/
-│       │   ├── MainActivity.kt          # 主界面、播放控制、字幕编辑与保存
+│       │   ├── MainActivity.kt          # 主界面、播放控制、字幕同步与高亮
 │       │   ├── SubtitleParser.kt        # LRC / 时间轴解析与分段
 │       │   ├── Lesson.kt                # 段落材料与示例内容
 │       │   └── PlaybackService.kt       # 后台播放通知与 WakeLock
@@ -129,5 +123,4 @@ git push origin v1.14
 
 - 当前音频仅支持 MP3。
 - 当前字幕使用 LRC 格式。
-- 整篇模式下不支持直接编辑字幕，请切换到段落模式后逐段编辑。
-- 保存字幕需要音频所在文件夹的写入权限；若权限失效，需要重新授权文件夹。
+

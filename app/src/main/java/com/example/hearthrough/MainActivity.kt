@@ -6,7 +6,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
-import android.graphics.Typeface
+
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -19,7 +19,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
+
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -61,7 +61,7 @@ class MainActivity : Activity() {
 
     private enum class MaterialTab {
         ORIGINAL,
-        TRANSLATION,
+
         COMPARE
     }
 
@@ -74,7 +74,7 @@ class MainActivity : Activity() {
     private lateinit var btnBack: Button
     private lateinit var btnForward: Button
     private lateinit var btnOriginal: Button
-    private lateinit var btnTranslation: Button
+
     private lateinit var btnCompare: Button
     private lateinit var tvFile: TextView
     private lateinit var tvAbout: TextView
@@ -143,7 +143,7 @@ class MainActivity : Activity() {
         btnBack = findViewById(R.id.btnBack)
         btnForward = findViewById(R.id.btnForward)
         btnOriginal = findViewById(R.id.btnOriginal)
-        btnTranslation = findViewById(R.id.btnTranslation)
+
         btnCompare = findViewById(R.id.btnCompare)
         tvFile = findViewById(R.id.tvFile)
         tvAbout = findViewById(R.id.tvAbout)
@@ -165,7 +165,7 @@ class MainActivity : Activity() {
         btnBack.setOnClickListener { seekRelative(-5000) }
         btnForward.setOnClickListener { seekRelative(5000) }
         btnOriginal.setOnClickListener { toggleTab(MaterialTab.ORIGINAL) }
-        btnTranslation.setOnClickListener { toggleTab(MaterialTab.TRANSLATION) }
+
         btnCompare.setOnClickListener { toggleTab(MaterialTab.COMPARE) }
         tvAbout.setOnClickListener { showAbout() }
 
@@ -1039,6 +1039,7 @@ class MainActivity : Activity() {
     private fun refreshUi() {
         updateControls()
         updateTabs()
+        updateSourceCardVisibility()
         renderContent()
         updateTime()
     }
@@ -1057,7 +1058,7 @@ class MainActivity : Activity() {
         seekBar.isEnabled = !isBusy && hasPlayer
 
         btnOriginal.isEnabled = learning
-        btnTranslation.isEnabled = learning
+
         btnCompare.isEnabled = learning
 
         progressBar.visibility = if (isBusy) View.VISIBLE else View.GONE
@@ -1065,8 +1066,15 @@ class MainActivity : Activity() {
 
     private fun updateTabs() {
         btnOriginal.isSelected = activeTabs.contains(MaterialTab.ORIGINAL)
-        btnTranslation.isSelected = activeTabs.contains(MaterialTab.TRANSLATION)
         btnCompare.isSelected = activeTabs.contains(MaterialTab.COMPARE)
+    }
+
+    /**
+     * 焦点模式：选中「原文 / 对照」时隐藏音频与字幕选择区域，
+     * 把空间让给字幕阅读；两者均未选中时恢复显示。
+     */
+    private fun updateSourceCardVisibility() {
+        llSourceCard.visibility = if (hasActiveCaption()) View.GONE else View.VISIBLE
     }
 
     private fun renderContent() {
@@ -1123,12 +1131,7 @@ class MainActivity : Activity() {
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
                 builder.setSpan(
-                    StyleSpan(Typeface.BOLD),
-                    start,
-                    end,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-                builder.setSpan(
+
                     BackgroundColorSpan(highlightBackground),
                     start,
                     end,
@@ -1163,10 +1166,6 @@ class MainActivity : Activity() {
                 }
             }
 
-            activeTabs.contains(MaterialTab.TRANSLATION) -> {
-                material.translation
-                    .ifBlank { translationParagraphs.getOrNull(index)?.text.orEmpty() }
-            }
 
             else -> {
                 material.original
