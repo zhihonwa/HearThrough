@@ -15,27 +15,24 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
-
-import android.view.Gravity
-import android.view.KeyEvent
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.nio.charset.Charset
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
 
@@ -43,9 +40,8 @@ class MainActivity : Activity() {
         const val REQ_OPEN = 1001
         const val REQ_SUBTITLE = 1002
         const val REQ_TREE = 1003
-        const val REQ_SAVE_TREE = 1004
-        const val REQ_TRANSLATION_SUBTITLE = 1005
-        const val REQ_NOTIFICATION = 1006
+        const val REQ_TRANSLATION_SUBTITLE = 1004
+        const val REQ_NOTIFICATION = 1005
         const val CACHE_DIR = "hearthrough"
         const val PREFS = "hearthrough"
         const val KEY_LAST_NAME = "last_name"
@@ -54,8 +50,6 @@ class MainActivity : Activity() {
         const val KEY_LAST_SUBTITLE_URI = "last_subtitle_uri"
         const val KEY_LAST_TRANSLATION_SUBTITLE_NAME = "last_translation_subtitle_name"
         const val KEY_LAST_TRANSLATION_SUBTITLE_URI = "last_translation_subtitle_uri"
-        const val KEY_CUSTOM_SUBTITLE_NAME = "custom_subtitle_name"
-        const val KEY_CUSTOM_SUBTITLE_TARGET = "custom_subtitle_target"
         const val KEY_STORAGE_PROMPTED = "storage_prompted"
         const val KEY_NOTIFICATION_PROMPTED = "notification_prompted"
         const val KEY_TREE_URIS = "tree_uris"
@@ -79,27 +73,17 @@ class MainActivity : Activity() {
     private lateinit var btnPlay: Button
     private lateinit var btnBack: Button
     private lateinit var btnForward: Button
-    private lateinit var btnPrevParagraph: Button
-    private lateinit var btnNextParagraph: Button
     private lateinit var btnOriginal: Button
     private lateinit var btnTranslation: Button
     private lateinit var btnCompare: Button
-    private lateinit var rgMode: RadioGroup
-    private lateinit var rbParagraph: RadioButton
-    private lateinit var rbWhole: RadioButton
     private lateinit var tvFile: TextView
     private lateinit var tvAbout: TextView
     private lateinit var etSubtitle: EditText
     private lateinit var etSubtitleTranslation: EditText
-    private lateinit var tvParagraph: TextView
     private lateinit var tvTime: TextView
     private lateinit var tvContent: TextView
     private lateinit var svContent: ScrollView
-    private lateinit var tvStatus: TextView
-    private lateinit var btnLoop: TextView
-    private lateinit var btnEdit: TextView
     private lateinit var llSourceCard: LinearLayout
-    private lateinit var llParagraphNav: LinearLayout
     private lateinit var seekBar: SeekBar
     private lateinit var progressBar: ProgressBar
 
@@ -115,57 +99,25 @@ class MainActivity : Activity() {
     private var translationSubtitleName = ""
     private var translationSubtitleRaw = ""
     private var translationParagraphs: List<SubtitleParagraph> = emptyList()
-    private var autoSubtitlePrompt = false
-    private var suppressModeCallback = false
     private var durationMs = 0L
-    private var paragraphCount = 0
     private var currentParagraph = 0
     private val activeTabs = mutableSetOf<MaterialTab>()
-    private var focusMode = false
-    private var isParagraphMode = true
-    private var loopSegment = true
-    private var wholeDone = false
     private var isBusy = false
     private var userSeeking = false
-    private val completed = mutableSetOf<Int>()
     private val materials = mutableListOf<ParagraphMaterial>()
-    private var subtitleFromScratch = false
     private var subtitleUri: Uri? = null
     private var translationSubtitleUri: Uri? = null
-    private var savedSubtitleFile: File? = null
-    private var savedSubtitleUri: Uri? = null
-    private var pendingSaveTree: Uri? = null
-    private var pendingSaveName = ""
-    private var pendingSaveSubtitle = false
-    private var pendingSaveTranslation = false
-    private var editCreateSavedCallback: (() -> Unit)? = null
-    private var editCreateDismissedCallback: (() -> Unit)? = null
     private var playbackServiceActive = false
+    private var currentLineOffset = 0
 
     private val ticker = object : Runnable {
         override fun run() {
             val activePlayer = player ?: return
             if (!userSeeking && activePlayer.isPlaying) {
                 val position = activePlayer.currentPosition.toLong()
-                if (isParagraphMode && position >= segmentEndMs() - 60L) {
-                    if (loopSegment) {
-                        activePlayer.seekTo(segmentStartMs().toInt())
-                        seekBar.progress = segmentStartMs().toInt()
-                    } else {
-                        activePlayer.pause()
-                        stopPlaybackService()
-                        activePlayer.seekTo(segmentStartMs().toInt())
-                        seekBar.progress = segmentStartMs().toInt()
-                        btnPlay.text = getString(R.string.play)
-                        status(getString(R.string.status_segment_end))
-                    }
-                } else {
-                    seekBar.progress = position.coerceIn(0L, seekBar.max.toLong()).toInt()
-                    if (!isParagraphMode && hasSubtitle()) {
-                        syncWholeParagraph(position)
-                    }
-                }
+                seekBar.progress = position.coerceIn(0L, seekBar.max.toLong()).toInt()
                 updateTime()
+                syncCaption(position)
             }
             uiHandler.postDelayed(this, 150L)
         }
@@ -190,27 +142,17 @@ class MainActivity : Activity() {
         btnPlay = findViewById(R.id.btnPlay)
         btnBack = findViewById(R.id.btnBack)
         btnForward = findViewById(R.id.btnForward)
-        btnPrevParagraph = findViewById(R.id.btnPrevParagraph)
-        btnNextParagraph = findViewById(R.id.btnNextParagraph)
         btnOriginal = findViewById(R.id.btnOriginal)
         btnTranslation = findViewById(R.id.btnTranslation)
         btnCompare = findViewById(R.id.btnCompare)
-        rgMode = findViewById(R.id.rgMode)
-        rbParagraph = findViewById(R.id.rbParagraph)
-        rbWhole = findViewById(R.id.rbWhole)
         tvFile = findViewById(R.id.tvFile)
         tvAbout = findViewById(R.id.tvAbout)
         etSubtitle = findViewById(R.id.etSubtitle)
         etSubtitleTranslation = findViewById(R.id.etSubtitleTranslation)
-        tvParagraph = findViewById(R.id.tvParagraph)
         tvTime = findViewById(R.id.tvTime)
         tvContent = findViewById(R.id.tvContent)
         svContent = findViewById(R.id.svContent)
-        tvStatus = findViewById(R.id.tvStatus)
-        btnLoop = findViewById(R.id.btnLoop)
-        btnEdit = findViewById(R.id.btnEdit)
         llSourceCard = findViewById(R.id.llSourceCard)
-        llParagraphNav = findViewById(R.id.llParagraphNav)
         seekBar = findViewById(R.id.seekBar)
         progressBar = findViewById(R.id.progressBar)
     }
@@ -222,42 +164,19 @@ class MainActivity : Activity() {
         btnPlay.setOnClickListener { togglePlay() }
         btnBack.setOnClickListener { seekRelative(-5000) }
         btnForward.setOnClickListener { seekRelative(5000) }
-        btnPrevParagraph.setOnClickListener { moveParagraph(-1) }
-        btnNextParagraph.setOnClickListener { moveParagraph(1) }
         btnOriginal.setOnClickListener { toggleTab(MaterialTab.ORIGINAL) }
         btnTranslation.setOnClickListener { toggleTab(MaterialTab.TRANSLATION) }
         btnCompare.setOnClickListener { toggleTab(MaterialTab.COMPARE) }
-        btnEdit.setOnClickListener { showEditMaterial() }
-        btnLoop.setOnClickListener { toggleLoop() }
         tvAbout.setOnClickListener { showAbout() }
-
-        rgMode.setOnCheckedChangeListener { _, checkedId ->
-            if (suppressModeCallback) return@setOnCheckedChangeListener
-            setMode(checkedId == R.id.rbParagraph)
-        }
 
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
-                if (isParagraphMode && paragraphCount > 0) {
-                    val index = paragraphIndexAt(progress.toLong())
-                    if (index != currentParagraph) {
-                        currentParagraph = index
-                        renderContent()
-                        updateTabs()
-                        updateControls()
-                        updateNav()
-                        status(getString(R.string.status_seek_paragraph, index + 1))
-                    }
-                } else if (!isParagraphMode && hasSubtitle()) {
-                    syncWholeParagraph(progress.toLong())
-                }
                 player?.seekTo(progress)
-                tvTime.text = getString(
-                    R.string.time_format,
-                    formatTime(progress.toLong()),
-                    formatTime(displayEndMs())
-                )
+                updateTime()
+                if (hasSubtitle()) {
+                    syncCaption(progress.toLong())
+                }
             }
 
             override fun onStartTrackingTouch(bar: SeekBar) {
@@ -284,19 +203,12 @@ class MainActivity : Activity() {
     }
 
     private fun pickOriginalSubtitle(auto: Boolean) {
-        if (audioFile == null) {
-            status(getString(R.string.status_choose_audio_first))
-            return
-        }
-        autoSubtitlePrompt = auto
+        if (audioFile == null) return
         startActivityForResult(subtitlePickerIntent(), REQ_SUBTITLE)
     }
 
     private fun pickTranslationSubtitle() {
-        if (audioFile == null) {
-            status(getString(R.string.status_choose_audio_first))
-            return
-        }
+        if (audioFile == null) return
         startActivityForResult(subtitlePickerIntent(), REQ_TRANSLATION_SUBTITLE)
     }
 
@@ -309,7 +221,6 @@ class MainActivity : Activity() {
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
                     Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
             )
-            // 不限制 MIME 类型：.lrc 常被系统识别为未知类型，限制后会导致文件不可选
         }
     }
 
@@ -325,14 +236,7 @@ class MainActivity : Activity() {
             }
 
             REQ_SUBTITLE -> {
-                if (resultCode != RESULT_OK) {
-                    if (autoSubtitlePrompt) {
-                        autoSubtitlePrompt = false
-                        showMissingSubtitleDialog()
-                    }
-                    return
-                }
-                autoSubtitlePrompt = false
+                if (resultCode != RESULT_OK) return
                 val uri = data?.data ?: return
                 takePersistablePermission(uri)
                 loadSubtitleFromUri(uri)
@@ -348,30 +252,7 @@ class MainActivity : Activity() {
             REQ_TREE -> {
                 if (resultCode != RESULT_OK) return
                 val uri = data?.data ?: return
-                if (persistTreePermission(uri)) {
-                    status(getString(R.string.status_folder_authorized))
-                } else {
-                    status(getString(R.string.status_folder_auth_failed))
-                }
-            }
-
-            REQ_SAVE_TREE -> {
-                if (resultCode == RESULT_OK) {
-                    val uri = data?.data
-                    if (uri != null && persistTreePermission(uri)) {
-                        pendingSaveTree = uri
-                        status(getString(R.string.status_folder_authorized))
-                    } else {
-                        status(getString(R.string.status_folder_auth_failed))
-                    }
-                }
-                if (pendingSaveSubtitle) {
-                    pendingSaveSubtitle = false
-                    showSaveSubtitleDialog(translation = false)
-                } else if (pendingSaveTranslation) {
-                    pendingSaveTranslation = false
-                    showSaveSubtitleDialog(translation = true)
-                }
+                persistTreePermission(uri)
             }
         }
     }
@@ -425,7 +306,6 @@ class MainActivity : Activity() {
             }
             startActivityForResult(intent, REQ_TREE)
         } catch (_: Exception) {
-            status(getString(R.string.status_folder_auth_failed))
         }
     }
 
@@ -449,12 +329,7 @@ class MainActivity : Activity() {
                 return false
             }
         }
-        val canWrite = contentResolver.persistedUriPermissions.any {
-            it.uri == uri && it.isWritePermission
-        }
-        if (!canWrite) return false
-        val uris = prefs.getStringSet(KEY_TREE_URIS, emptySet())
-            ?.toMutableSet() ?: mutableSetOf()
+        val uris = prefs.getStringSet(KEY_TREE_URIS, emptySet()).orEmpty().toMutableSet()
         uris.add(uri.toString())
         prefs.edit().putStringSet(KEY_TREE_URIS, uris).apply()
         return true
@@ -479,8 +354,6 @@ class MainActivity : Activity() {
 
     private fun loadFromUri(uri: Uri) {
         setBusy(true)
-        status(getString(R.string.status_processing))
-
         Thread {
             var error: String? = null
             var loadedName = "audio.mp3"
@@ -532,23 +405,22 @@ class MainActivity : Activity() {
             runOnUiThread {
                 setBusy(false)
                 if (error != null) {
-                    status(getString(R.string.status_open_failed, error))
-                } else {
-                    applyLesson(
-                        loadedFile!!,
-                        loadedName,
-                        uri,
-                        restoring = false,
-                        subtitleText = foundRaw,
-                        subtitleFileName = foundName,
-                        subtitleUri = foundUri,
-                        translationText = foundTranslationRaw,
-                        translationFileName = foundTranslationName,
-                        translationUri = foundTranslationUri
-                    )
-                    if (foundRaw == null) {
-                        pickOriginalSubtitle(auto = true)
-                    }
+                    return@runOnUiThread
+                }
+                applyLesson(
+                    loadedFile!!,
+                    loadedName,
+                    uri,
+                    restoring = false,
+                    subtitleText = foundRaw,
+                    subtitleFileName = foundName,
+                    subtitleUri = foundUri,
+                    translationText = foundTranslationRaw,
+                    translationFileName = foundTranslationName,
+                    translationUri = foundTranslationUri
+                )
+                if (foundRaw == null) {
+                    pickOriginalSubtitle(auto = true)
                 }
             }
         }.start()
@@ -556,8 +428,6 @@ class MainActivity : Activity() {
 
     private fun loadSubtitleFromUri(uri: Uri) {
         setBusy(true)
-        status(getString(R.string.status_subtitle_processing))
-
         Thread {
             var error: String? = null
             var loadedName = "subtitle.lrc"
@@ -574,27 +444,13 @@ class MainActivity : Activity() {
                 setBusy(false)
                 val text = raw
                 if (error != null || text == null) {
-                    status(getString(R.string.status_subtitle_failed, error ?: "未知错误"))
                     showSubtitleInvalidDialog()
                     return@runOnUiThread
                 }
                 if (applySubtitleInternal(text, loadedName, persist = true, uri = uri)) {
-                    subtitleFromScratch = false
-                    clearSavedSubtitleTarget()
-                    prefs.edit()
-                        .remove(KEY_CUSTOM_SUBTITLE_NAME)
-                        .remove(KEY_CUSTOM_SUBTITLE_TARGET)
-                        .apply()
-                    status(
-                        getString(
-                            R.string.status_subtitle_loaded,
-                            loadedName,
-                            paragraphCount
-                        )
-                    )
                     refreshUi()
+                    updateTime()
                 } else {
-                    status(getString(R.string.subtitle_invalid))
                     showSubtitleInvalidDialog()
                 }
             }
@@ -603,8 +459,6 @@ class MainActivity : Activity() {
 
     private fun loadTranslationSubtitleFromUri(uri: Uri) {
         setBusy(true)
-        status(getString(R.string.status_subtitle_processing))
-
         Thread {
             var error: String? = null
             var loadedName = "translation.lrc"
@@ -621,21 +475,12 @@ class MainActivity : Activity() {
                 setBusy(false)
                 val text = raw
                 if (error != null || text == null) {
-                    status(getString(R.string.status_subtitle_failed, error ?: "未知错误"))
                     showSubtitleInvalidDialog()
                     return@runOnUiThread
                 }
                 if (applyTranslationSubtitleInternal(text, loadedName, persist = true, uri = uri)) {
-                    status(
-                        getString(
-                            R.string.status_translation_subtitle_loaded,
-                            loadedName,
-                            translationParagraphs.size
-                        )
-                    )
                     refreshUi()
                 } else {
-                    status(getString(R.string.subtitle_invalid))
                     showSubtitleInvalidDialog()
                 }
             }
@@ -664,10 +509,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     * 在音频所在目录查找“同名 + 指定后缀”的字幕文件。
-     * 例如音频为 lesson.mp3 时，原文字幕为 lesson.en.lrc、翻译字幕为 lesson.zh-CN.lrc。
-     */
     private fun findSiblingSubtitle(
         uri: Uri,
         audioName: String,
@@ -681,13 +522,13 @@ class MainActivity : Activity() {
                 val file = uri.path?.let { File(it) } ?: return null
                 val sibling = file.parentFile?.listFiles()?.firstOrNull {
                     it.isFile && it.name.equals(targetName, ignoreCase = true)
-                }
-                return sibling?.let { Uri.fromFile(it) to it.name }
+                } ?: return null
+                return Uri.fromFile(sibling) to sibling.name
             }
 
             val authority = uri.authority ?: return null
             val documentId = DocumentsContract.getDocumentId(uri)
-            val parentId = documentId.substringBeforeLast('/', "")
+            val parentId = documentId.substringBeforeLast('/')
             if (parentId.isEmpty()) return null
             val tree = findAuthorizedTree(parentId)
             val childrenUri = if (tree != null) {
@@ -746,10 +587,6 @@ class MainActivity : Activity() {
 
     private fun baseName(name: String): String {
         return name.substringBeforeLast('.', name)
-    }
-
-    private fun extensionOf(name: String): String {
-        return name.substringAfterLast('.', "").lowercase(Locale.US)
     }
 
     private fun copyUri(uri: Uri, destination: File) {
@@ -823,10 +660,7 @@ class MainActivity : Activity() {
         sourceName = name
         tvFile.text = name
         currentParagraph = 0
-        completed.clear()
-        wholeDone = false
         activeTabs.clear()
-        focusMode = false
         seekBar.progress = 0
 
         var loadedSubtitle = false
@@ -858,9 +692,10 @@ class MainActivity : Activity() {
         if (restoring) {
             val cachedTranslation = readCachedTranslationSubtitle()
             if (cachedTranslation != null) {
-                val cachedTranslationUri = prefs.getString(KEY_LAST_TRANSLATION_SUBTITLE_URI, null)
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { Uri.parse(it) }
+                val cachedTranslationUri =
+                    prefs.getString(KEY_LAST_TRANSLATION_SUBTITLE_URI, null)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { Uri.parse(it) }
                 applyTranslationSubtitleInternal(
                     cachedTranslation.first,
                     cachedTranslation.second,
@@ -881,32 +716,6 @@ class MainActivity : Activity() {
             clearTranslationSubtitle()
         }
 
-        if (restoring) {
-            val customName = prefs.getString(KEY_CUSTOM_SUBTITLE_NAME, null)
-            subtitleFromScratch = loadedSubtitle &&
-                customName != null &&
-                customName == subtitleName
-            if (subtitleFromScratch) {
-                restoreSavedSubtitleTarget()
-            } else {
-                clearSavedSubtitleTarget()
-            }
-        } else {
-            subtitleFromScratch = false
-            clearSavedSubtitleTarget()
-            prefs.edit()
-                .remove(KEY_CUSTOM_SUBTITLE_NAME)
-                .remove(KEY_CUSTOM_SUBTITLE_TARGET)
-                .apply()
-        }
-
-        selectModeInternal(loadedSubtitle)
-        if (loadedSubtitle && isParagraphMode) {
-            val start = segmentStartMs().toInt()
-            player?.seekTo(start)
-            seekBar.progress = start
-        }
-
         if (!restoring) {
             prefs.edit()
                 .putString(KEY_LAST_NAME, name)
@@ -914,13 +723,6 @@ class MainActivity : Activity() {
                 .apply()
         }
 
-        status(
-            if (loadedSubtitle) {
-                getString(R.string.status_loaded, paragraphCount, formatTime(durationMs))
-            } else {
-                getString(R.string.status_loaded_no_subtitle)
-            }
-        )
         refreshUi()
     }
 
@@ -928,12 +730,10 @@ class MainActivity : Activity() {
         raw: String,
         name: String,
         persist: Boolean,
-        presetMaterials: List<ParagraphMaterial>? = null,
         uri: Uri? = null
     ): Boolean {
         val paragraphs = SubtitleParser.parse(raw, durationMs)
         if (paragraphs.isEmpty()) return false
-        val wasMissing = subtitleParagraphs.isEmpty()
 
         if (uri != null) {
             subtitleUri = uri
@@ -941,20 +741,11 @@ class MainActivity : Activity() {
         subtitleRaw = raw
         subtitleName = name
         subtitleParagraphs = paragraphs
-        paragraphCount = paragraphs.size
-        currentParagraph = currentParagraph.coerceIn(0, (paragraphCount - 1).coerceAtLeast(0))
-        completed.clear()
-        wholeDone = false
+        currentParagraph = currentParagraph.coerceIn(0, (paragraphs.size - 1).coerceAtLeast(0))
         activeTabs.clear()
 
         materials.clear()
-        if (!presetMaterials.isNullOrEmpty()) {
-            materials.addAll(presetMaterials)
-        } else {
-            val stored = readStoredMaterials(paragraphCount)
-            materials.addAll(stored ?: buildSubtitleMaterials(paragraphs))
-        }
-        recomputeParagraphTimings()
+        materials.addAll(buildSubtitleMaterials(paragraphs))
         etSubtitle.setText(name)
 
         if (persist) {
@@ -963,68 +754,7 @@ class MainActivity : Activity() {
                 .putString(KEY_LAST_SUBTITLE_URI, subtitleUri?.toString().orEmpty())
                 .apply()
         }
-        if (wasMissing) {
-            selectModeInternal(true)
-        }
         return true
-    }
-
-    private fun clearSubtitle() {
-        subtitleName = ""
-        subtitleRaw = ""
-        subtitleParagraphs = emptyList()
-        paragraphCount = 0
-        materials.clear()
-        subtitleFromScratch = false
-        subtitleUri = null
-        clearSavedSubtitleTarget()
-        etSubtitle.setText("")
-        File(cacheDir, "$CACHE_DIR/$CACHE_SUBTITLE").delete()
-        prefs.edit()
-            .remove(KEY_LAST_SUBTITLE_NAME)
-            .remove(KEY_LAST_SUBTITLE_URI)
-            .remove(KEY_CUSTOM_SUBTITLE_NAME)
-            .remove(KEY_CUSTOM_SUBTITLE_TARGET)
-            .apply()
-        clearTranslationSubtitle()
-    }
-
-    private fun clearSavedSubtitleTarget() {
-        savedSubtitleFile = null
-        savedSubtitleUri = null
-    }
-
-    private fun restoreSavedSubtitleTarget() {
-        clearSavedSubtitleTarget()
-        val target = prefs.getString(KEY_CUSTOM_SUBTITLE_TARGET, null) ?: return
-        if (target.isBlank()) return
-        if (target.startsWith("content://")) {
-            savedSubtitleUri = Uri.parse(target)
-        } else {
-            savedSubtitleFile = File(target)
-        }
-    }
-
-    private fun cacheSubtitle(raw: String, name: String) {
-        try {
-            val dir = File(cacheDir, CACHE_DIR)
-            if (!dir.exists()) dir.mkdirs()
-            File(dir, CACHE_SUBTITLE).writeText(raw)
-            prefs.edit().putString(KEY_LAST_SUBTITLE_NAME, name).apply()
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun readCachedSubtitle(): Pair<String, String>? {
-        val file = File(cacheDir, "$CACHE_DIR/$CACHE_SUBTITLE")
-        if (!file.exists()) return null
-        val name = prefs.getString(KEY_LAST_SUBTITLE_NAME, null) ?: return null
-        return try {
-            val raw = file.readText()
-            if (SubtitleParser.parse(raw, durationMs).isEmpty()) null else raw to name
-        } catch (_: Exception) {
-            null
-        }
     }
 
     private fun applyTranslationSubtitleInternal(
@@ -1067,7 +797,6 @@ class MainActivity : Activity() {
         for (index in materials.indices) {
             materials[index] = materials[index].copy(translation = aligned[index])
         }
-        saveMaterials()
     }
 
     private fun paragraphIndexForStart(startMs: Long): Int {
@@ -1084,6 +813,21 @@ class MainActivity : Activity() {
         } ?: -1
     }
 
+    private fun clearSubtitle() {
+        subtitleName = ""
+        subtitleRaw = ""
+        subtitleParagraphs = emptyList()
+        materials.clear()
+        subtitleUri = null
+        etSubtitle.setText("")
+        File(cacheDir, "$CACHE_DIR/$CACHE_SUBTITLE").delete()
+        prefs.edit()
+            .remove(KEY_LAST_SUBTITLE_NAME)
+            .remove(KEY_LAST_SUBTITLE_URI)
+            .apply()
+        clearTranslationSubtitle()
+    }
+
     private fun clearTranslationSubtitle() {
         translationSubtitleName = ""
         translationSubtitleRaw = ""
@@ -1095,6 +839,28 @@ class MainActivity : Activity() {
             .remove(KEY_LAST_TRANSLATION_SUBTITLE_NAME)
             .remove(KEY_LAST_TRANSLATION_SUBTITLE_URI)
             .apply()
+    }
+
+    private fun cacheSubtitle(raw: String, name: String) {
+        try {
+            val dir = File(cacheDir, CACHE_DIR)
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, CACHE_SUBTITLE).writeText(raw)
+            prefs.edit().putString(KEY_LAST_SUBTITLE_NAME, name).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun readCachedSubtitle(): Pair<String, String>? {
+        val file = File(cacheDir, "$CACHE_DIR/$CACHE_SUBTITLE")
+        if (!file.exists()) return null
+        val name = prefs.getString(KEY_LAST_SUBTITLE_NAME, null) ?: return null
+        return try {
+            val raw = file.readText()
+            if (SubtitleParser.parse(raw, durationMs).isEmpty()) null else raw to name
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun cacheTranslationSubtitle(raw: String, name: String) {
@@ -1141,12 +907,12 @@ class MainActivity : Activity() {
             val newPlayer = MediaPlayer()
             newPlayer.setDataSource(file.absolutePath)
             newPlayer.prepare()
+            newPlayer.isLooping = true
             newPlayer.setOnCompletionListener {
-                btnPlay.text = getString(R.string.play)
-                stopPlaybackService()
-                updateTime()
-                if (!isParagraphMode) {
-                    status(getString(R.string.status_whole_end))
+                val activePlayer = player ?: return@setOnCompletionListener
+                if (!activePlayer.isPlaying) {
+                    activePlayer.seekTo(0)
+                    activePlayer.start()
                 }
             }
             player = newPlayer
@@ -1160,10 +926,9 @@ class MainActivity : Activity() {
             updateTime()
             startTicker()
             true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             player = null
             durationMs = 0L
-            status(getString(R.string.status_play_failed, e.message ?: "未知错误"))
             false
         }
     }
@@ -1187,458 +952,15 @@ class MainActivity : Activity() {
         uiHandler.post(ticker)
     }
 
-    private fun buildSubtitleMaterials(paragraphs: List<SubtitleParagraph>): MutableList<ParagraphMaterial> {
-        return paragraphs.mapTo(ArrayList(paragraphs.size)) { paragraph ->
+    private fun buildSubtitleMaterials(paragraphs: List<SubtitleParagraph>): List<ParagraphMaterial> {
+        return paragraphs.map { paragraph ->
             ParagraphMaterial(
-                paragraph.text,
-                "",
-                emptyList(),
-                paragraph.startMs,
-                paragraph.endMs
+                original = paragraph.text,
+                translation = "",
+                keywords = emptyList(),
+                startMs = paragraph.startMs,
+                endMs = paragraph.endMs
             )
-        }
-    }
-
-    /**
-     * LRC 只有开始时间。此处根据每段的开始时间重新派生结束时间：
-     * 当前段结束于下一段的开始时间，最后一段结束于音频总时长（或默认尾部时长）。
-     */
-    private fun recomputeParagraphTimings() {
-        if (materials.isEmpty() || subtitleParagraphs.isEmpty()) return
-        if (materials.size != subtitleParagraphs.size) return
-        val size = subtitleParagraphs.size
-        val updated = subtitleParagraphs.toMutableList()
-        for (i in 0 until size) {
-            val start = materials[i].startMs.takeIf { it >= 0L } ?: updated[i].startMs
-            val end = if (i < size - 1) {
-                materials[i + 1].startMs.takeIf { it >= 0L } ?: updated[i + 1].startMs
-            } else {
-                durationMs.takeIf { it > start } ?: (start + 5_000L)
-            }.coerceAtLeast(start + 200L)
-            updated[i] = updated[i].copy(startMs = start, endMs = end)
-            materials[i] = materials[i].copy(startMs = start, endMs = end)
-        }
-        subtitleParagraphs = updated
-    }
-
-    private fun updateParagraphStart(index: Int, startMs: Long) {
-        val material = materials.getOrNull(index) ?: return
-        materials[index] = material.copy(startMs = startMs)
-        recomputeParagraphTimings()
-    }
-
-    private fun updateParagraphContent(index: Int, text: String) {
-        val paragraph = subtitleParagraphs.getOrNull(index) ?: return
-        val updated = subtitleParagraphs.toMutableList()
-        updated[index] = paragraph.copy(text = text)
-        subtitleParagraphs = updated
-    }
-
-    private fun updateTranslationParagraph(index: Int, text: String, startMs: Long) {
-        val paragraph = translationParagraphs.getOrNull(index) ?: return
-        val updated = translationParagraphs.toMutableList()
-        updated[index] = paragraph.copy(text = text, startMs = startMs, endMs = startMs)
-        for (i in updated.indices) {
-            val start = updated[i].startMs
-            val end = if (i < updated.lastIndex) {
-                updated[i + 1].startMs
-            } else {
-                durationMs.takeIf { it > start } ?: (start + 5_000L)
-            }.coerceAtLeast(start + 200L)
-            updated[i] = updated[i].copy(endMs = end)
-        }
-        translationParagraphs = updated
-    }
-
-    private fun writeSubtitleTarget(uri: Uri?, file: File?, content: String): Boolean {
-        if (file != null) {
-            return try {
-                file.writeText(content)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
-        val target = uri ?: return false
-        if (target.scheme == "file") {
-            val targetFile = target.path?.let { File(it) } ?: return false
-            return try {
-                targetFile.writeText(content)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
-        return writeContentToUri(target, content)
-    }
-
-    private fun persistOriginalSubtitle(): Boolean {
-        if (materials.isEmpty()) return false
-        val targetUri = subtitleUri ?: savedSubtitleUri
-        val targetFile = if (targetUri == null) savedSubtitleFile else null
-        if (targetUri == null && targetFile == null) return false
-        val raw = buildOriginalSubtitleLrc()
-        if (raw.isBlank()) return false
-        if (!writeSubtitleTarget(targetUri, targetFile, raw)) return false
-        subtitleRaw = raw
-        cacheSubtitle(raw, subtitleName)
-        return true
-    }
-
-    private fun persistTranslationSubtitle(): Boolean {
-        val target = translationSubtitleUri ?: return false
-        val raw = buildTranslationSubtitleLrc()
-        if (raw.isBlank()) return false
-        if (!writeSubtitleTarget(target, null, raw)) return false
-        translationSubtitleRaw = raw
-        cacheTranslationSubtitle(raw, translationSubtitleName)
-        return true
-    }
-
-    private fun materialKey(): String {
-        return "materials_${sourceName.hashCode()}_${subtitleName.hashCode()}_$durationMs"
-    }
-
-    private fun readStoredMaterials(count: Int): MutableList<ParagraphMaterial>? {
-        val raw = prefs.getString(materialKey(), null) ?: return null
-        return try {
-            val array = JSONArray(raw)
-            if (array.length() != count) return null
-            val list = ArrayList<ParagraphMaterial>(count)
-            for (index in 0 until count) {
-                val item = array.getJSONObject(index)
-                val keywordArray = item.optJSONArray("keywords") ?: JSONArray()
-                val keywords = ArrayList<Keyword>()
-                for (keywordIndex in 0 until keywordArray.length()) {
-                    val keyword = keywordArray.getJSONObject(keywordIndex)
-                    keywords.add(
-                        Keyword(
-                            keyword.optString("term"),
-                            keyword.optString("meaning")
-                        )
-                    )
-                }
-                list.add(
-                    ParagraphMaterial(
-                        item.optString("original"),
-                        item.optString("translation"),
-                        keywords,
-                        item.optLong("startMs", -1L),
-                        item.optLong("endMs", -1L)
-                    )
-                )
-            }
-            list
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun saveMaterials() {
-        if (audioFile == null || materials.isEmpty()) return
-        val array = JSONArray()
-        for (material in materials) {
-            val item = JSONObject()
-            item.put("original", material.original)
-            item.put("translation", material.translation)
-            item.put("startMs", material.startMs)
-            item.put("endMs", material.endMs)
-            val keywords = JSONArray()
-            for (keyword in material.keywords) {
-                val keywordItem = JSONObject()
-                keywordItem.put("term", keyword.term)
-                keywordItem.put("meaning", keyword.meaning)
-                keywords.put(keywordItem)
-            }
-            item.put("keywords", keywords)
-            array.put(item)
-        }
-        prefs.edit().putString(materialKey(), array.toString()).apply()
-    }
-
-    /**
-     * 生成 LRC 字幕文本。LRC 每行格式为 `[mm:ss.xxx]歌词文本`，只记录开始时间，
-     * 不写结束时间，也不再使用分段标记（一行即一段）。
-     */
-    private fun buildSubtitleLrc(
-        items: List<ParagraphMaterial>,
-        totalMs: Long,
-        translation: Boolean = false
-    ): String {
-        val entries = if (translation) {
-            items.mapIndexedNotNull { index, material ->
-                if (material.translation.isNotBlank()) index to material else null
-            }
-        } else {
-            items.mapIndexed { index, material -> index to material }
-        }
-        if (entries.isEmpty()) return ""
-        val layoutCount = items.size.coerceAtLeast(1)
-        val duration = totalMs.coerceAtLeast(layoutCount * 200L)
-        val segment = duration / layoutCount
-        val builder = StringBuilder()
-        for ((index, material) in entries) {
-            val fallbackStart = index * segment
-            val start = (material.startMs.takeIf { it >= 0L } ?: fallbackStart)
-                .coerceIn(0L, (duration - 200L).coerceAtLeast(0L))
-            val text = if (translation) {
-                material.translation
-            } else {
-                material.original.takeIf { it.isNotBlank() }
-                    ?: material.translation.takeIf { it.isNotBlank() }
-                    ?: getString(R.string.custom_paragraph_placeholder, index + 1)
-            }
-            val singleLine = text.replace('\n', ' ').replace('\r', ' ').trim()
-            builder.append('[')
-            builder.append(formatLrcTime(start))
-            builder.append(']')
-            builder.append(singleLine)
-            builder.append('\n')
-        }
-        return builder.toString()
-    }
-
-    private fun buildOriginalSubtitleLrc(): String {
-        return buildSubtitleLrc(materials, durationMs, translation = false)
-    }
-
-    private fun buildTranslationSubtitleLrc(): String {
-        return buildSubtitleLrc(materials, durationMs, translation = true)
-    }
-
-    private fun formatLrcTime(ms: Long): String {
-        return formatEditTime(ms)
-    }
-
-    private fun formatEditTime(ms: Long): String {
-        val safe = ms.coerceAtLeast(0L)
-        val totalMinutes = safe / 60_000L
-        val seconds = (safe / 1_000L) % 60L
-        val millis = safe % 1_000L
-        return String.format(Locale.US, "%02d:%02d.%03d", totalMinutes, seconds, millis)
-    }
-
-    private fun parseEditTimeInput(raw: String): Long? {
-        val text = raw.trim().replace(',', '.')
-        if (text.isEmpty()) return null
-        val parts = text.split(':')
-        if (parts.size != 2) return null
-        val minutes = parts[0].toLongOrNull() ?: return null
-        val secondParts = parts[1].split('.')
-        if (secondParts.size > 2) return null
-        val seconds = secondParts[0].toLongOrNull() ?: return null
-        val fraction = if (secondParts.size == 2) secondParts[1] else ""
-        val millis = when {
-            fraction.isEmpty() -> 0L
-            fraction.length <= 3 -> (fraction + "000").substring(0, 3).toLongOrNull() ?: return null
-            else -> fraction.substring(0, 3).toLongOrNull() ?: return null
-        }
-        if (minutes < 0L || seconds !in 0L..59L) return null
-        return minutes * 60_000L + seconds * 1_000L + millis
-    }
-
-    private fun saveSubtitleFile(name: String, content: String): Boolean {
-        val uri = saveContentToFile(name, content, pendingSaveTree) ?: return false
-        if (uri.scheme == "file") {
-            savedSubtitleFile = uri.path?.let { File(it) }
-            savedSubtitleUri = null
-        } else {
-            savedSubtitleUri = uri
-            savedSubtitleFile = null
-        }
-        return true
-    }
-
-    private fun saveContentToFile(name: String, content: String, tree: Uri?): Uri? {
-        return if (tree != null) {
-            saveSubtitleToTree(tree, name, content)
-        } else {
-            saveSubtitleToAudioFolder(name, content)
-        }
-    }
-
-    private fun saveSubtitleToTree(tree: Uri, name: String, content: String): Uri? {
-        return try {
-            val authority = tree.authority ?: return null
-            val treeId = DocumentsContract.getTreeDocumentId(tree)
-            val parentUri = DocumentsContract.buildDocumentUriUsingTree(tree, treeId)
-            val existingId = findChildDocumentId(authority, treeId, tree, name)
-            val target = if (existingId != null) {
-                DocumentsContract.buildDocumentUriUsingTree(tree, existingId)
-            } else {
-                DocumentsContract.createDocument(
-                    contentResolver,
-                    parentUri,
-                    "text/plain",
-                    name
-                )
-            }
-            if (target != null && writeContentToUri(target, content)) target else null
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun saveSubtitleToAudioFolder(name: String, content: String): Uri? {
-        val uri = audioUri ?: return null
-        return try {
-            if (uri.scheme == "file") {
-                val audio = uri.path?.let { File(it) } ?: return null
-                val dir = audio.parentFile ?: return null
-                val target = File(dir, name)
-                target.writeText(content)
-                return Uri.fromFile(target)
-            }
-            val authority = uri.authority ?: return null
-            val documentId = DocumentsContract.getDocumentId(uri)
-            val parentId = documentId.substringBeforeLast('/', "")
-            if (parentId.isEmpty()) return null
-            val tree = findAuthorizedTree(parentId)
-            val existingId = findChildDocumentId(authority, parentId, tree, name)
-            val parentUri = if (tree != null) {
-                DocumentsContract.buildDocumentUriUsingTree(tree, parentId)
-            } else {
-                DocumentsContract.buildDocumentUri(authority, parentId)
-            }
-            val target = if (existingId != null) {
-                if (tree != null) {
-                    DocumentsContract.buildDocumentUriUsingTree(tree, existingId)
-                } else {
-                    DocumentsContract.buildDocumentUri(authority, existingId)
-                }
-            } else {
-                DocumentsContract.createDocument(
-                    contentResolver,
-                    parentUri,
-                    "text/plain",
-                    name
-                )
-            }
-            if (target != null && writeContentToUri(target, content)) target else null
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun findChildDocumentId(
-        authority: String,
-        parentId: String,
-        tree: Uri?,
-        name: String
-    ): String? {
-        try {
-            val childrenUri = if (tree != null) {
-                DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
-            } else {
-                DocumentsContract.buildChildDocumentsUri(authority, parentId)
-            }
-            contentResolver.query(
-                childrenUri,
-                arrayOf(
-                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME
-                ),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val id = cursor.getString(0) ?: continue
-                    val childName = cursor.getString(1) ?: continue
-                    if (childName == name) return id
-                }
-            }
-        } catch (_: Exception) {
-        }
-        return null
-    }
-
-    private fun writeContentToUri(uri: Uri, content: String): Boolean {
-        val bytes = content.toByteArray(Charsets.UTF_8)
-        try {
-            contentResolver.openOutputStream(uri, "wt")?.use {
-                it.write(bytes)
-                it.flush()
-                return true
-            }
-        } catch (_: Exception) {
-        }
-        return try {
-            contentResolver.openOutputStream(uri, "w")?.use {
-                it.write(bytes)
-                it.flush()
-                true
-            } ?: false
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun treeDisplayName(uri: Uri): String {
-        try {
-            val treeId = DocumentsContract.getTreeDocumentId(uri)
-            val docUri = DocumentsContract.buildDocumentUriUsingTree(uri, treeId)
-            contentResolver.query(
-                docUri,
-                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val name = cursor.getString(0)
-                    if (!name.isNullOrBlank()) return name
-                }
-            }
-            val fallback = treeId.substringAfterLast(':')
-            if (fallback.isNotBlank()) return fallback
-        } catch (_: Exception) {
-        }
-        return getString(R.string.save_subtitle_path_default)
-    }
-
-    private fun refreshCustomSubtitle(preserveState: Boolean) {
-        if (!subtitleFromScratch || materials.isEmpty()) return
-        val raw = buildSubtitleLrc(materials, durationMs)
-        val paragraphs = SubtitleParser.parse(raw, durationMs)
-        if (paragraphs.isEmpty()) return
-        subtitleRaw = raw
-        subtitleParagraphs = paragraphs
-        paragraphCount = paragraphs.size
-        currentParagraph = currentParagraph.coerceIn(0, (paragraphCount - 1).coerceAtLeast(0))
-        recomputeParagraphTimings()
-        if (!preserveState) {
-                activeTabs.clear()
-        }
-        cacheSubtitle(raw, subtitleName)
-        saveMaterials()
-        writeSavedSubtitle(raw)
-        updateNav()
-        renderContent()
-        updateControls()
-        updateTime()
-        updateTabs()
-    }
-
-    private fun writeSavedSubtitle(content: String) {
-        val uri = savedSubtitleUri
-        if (uri != null) {
-            writeContentToUri(uri, content)
-            return
-        }
-        val file = savedSubtitleFile ?: return
-        try {
-            file.writeText(content)
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun syncWholeParagraph(position: Long) {
-        if (!hasSubtitle()) return
-        val index = paragraphIndexAt(position)
-        if (index != currentParagraph) {
-            currentParagraph = index
-            renderContent()
         }
     }
 
@@ -1649,116 +971,25 @@ class MainActivity : Activity() {
             stopPlaybackService()
             btnPlay.text = getString(R.string.play)
         } else {
-            if (isParagraphMode) {
-                if (activePlayer.currentPosition < segmentStartMs() ||
-                    activePlayer.currentPosition >= segmentEndMs() - 60L
-                ) {
-                    activePlayer.seekTo(segmentStartMs().toInt())
-                }
-            } else if (activePlayer.currentPosition.toLong() >= durationMs - 100L) {
+            if (activePlayer.currentPosition.toLong() >= durationMs - 100L) {
                 activePlayer.seekTo(0)
             }
             activePlayer.start()
             startPlaybackService()
             btnPlay.text = getString(R.string.pause)
-            if (hasActiveCaption()) {
-                focusMode = true
-            }
         }
-        updateFocusMode()
         updateTime()
     }
 
     private fun seekRelative(deltaMs: Int) {
         val activePlayer = player ?: return
-        val target = if (isParagraphMode) {
-            (activePlayer.currentPosition + deltaMs).toLong()
-                .coerceIn(segmentStartMs(), segmentEndMs())
-        } else {
-            (activePlayer.currentPosition + deltaMs).toLong()
-                .coerceIn(0L, durationMs)
-        }
+        val target = (activePlayer.currentPosition + deltaMs).toLong()
+            .coerceIn(0L, durationMs)
         activePlayer.seekTo(target.toInt())
         seekBar.progress = target.toInt()
         updateTime()
-    }
-
-    private fun restartSegment(play: Boolean) {
-        val activePlayer = player ?: return
-        activePlayer.seekTo(segmentStartMs().toInt())
-        seekBar.progress = segmentStartMs().toInt()
-        if (play) {
-            activePlayer.start()
-            startPlaybackService()
-            btnPlay.text = getString(R.string.pause)
-            if (hasActiveCaption()) {
-                focusMode = true
-            }
-        } else {
-            activePlayer.pause()
-            stopPlaybackService()
-            btnPlay.text = getString(R.string.play)
-        }
-        updateFocusMode()
-        updateTime()
-    }
-
-    private fun toggleLoop() {
-        loopSegment = !loopSegment
-        btnLoop.text = getString(if (loopSegment) R.string.loop_checked else R.string.loop_unchecked)
-        btnLoop.setTextColor(
-            getColor(if (loopSegment) R.color.success_text else R.color.text_tertiary)
-        )
-        status(getString(if (loopSegment) R.string.status_loop_on else R.string.status_loop_off))
-    }
-
-    private fun moveParagraph(direction: Int) {
-        if (!isParagraphMode || audioFile == null || !hasSubtitle()) return
-        val target = currentParagraph + direction
-        if (target < 0) {
-            status(getString(R.string.status_first_paragraph))
-            return
-        }
-        if (target >= paragraphCount) {
-            if (direction > 0 && canAppendParagraph()) {
-                appendParagraph()
-                return
-            }
-            status(getString(R.string.status_last_paragraph))
-            return
-        }
-        currentParagraph = target
-        restartSegment(true)
-        refreshUi()
-    }
-
-    private fun canAppendParagraph(): Boolean {
-        return subtitleFromScratch && isParagraphMode && hasSubtitle()
-    }
-
-    private fun appendParagraph() {
-        if (!canAppendParagraph()) return
-        val newIndex = paragraphCount
-        ensureMaterialSlots(newIndex)
-        currentParagraph = newIndex
-        refreshCustomSubtitle(preserveState = true)
-        val start = segmentStartMs().toInt()
-        player?.seekTo(start)
-        seekBar.progress = start
-        status(getString(R.string.status_paragraph_added, newIndex + 1))
-        updateTime()
-    }
-
-    private fun ensureMaterialSlots(index: Int) {
-        while (materials.size <= index) {
-            val previousEnd = materials.lastOrNull()?.endMs?.takeIf { it >= 0L } ?: 0L
-            val start = previousEnd.coerceIn(0L, durationMs.coerceAtLeast(0L))
-            val end = if (durationMs > start) {
-                durationMs
-            } else {
-                start + 5_000L
-            }
-            materials.add(ParagraphMaterial("", "", emptyList(), start, end))
+        if (hasSubtitle()) {
+            syncCaption(target)
         }
     }
 
@@ -1772,24 +1003,9 @@ class MainActivity : Activity() {
             activeTabs.add(tab)
             true
         }
-        if (selected && player?.isPlaying == true) {
-            focusMode = true
+        if (selected) {
+            currentParagraph = paragraphIndexAt(player?.currentPosition?.toLong() ?: 0L)
         }
-        if (activeTabs.isEmpty()) {
-            focusMode = false
-        }
-        status(
-            getString(
-                when (tab) {
-                    MaterialTab.ORIGINAL ->
-                        if (selected) R.string.status_stage_original else R.string.status_hide_original
-                    MaterialTab.TRANSLATION ->
-                        if (selected) R.string.status_stage_translation else R.string.status_hide_translation
-                    MaterialTab.COMPARE ->
-                        if (selected) R.string.status_stage_compare else R.string.status_hide_compare
-                }
-            )
-        )
         refreshUi()
     }
 
@@ -1801,40 +1017,6 @@ class MainActivity : Activity() {
         return subtitleParagraphs.isNotEmpty()
     }
 
-    private fun setMode(paragraphMode: Boolean) {
-        if (paragraphMode && !hasSubtitle()) {
-            selectModeInternal(false)
-            status(getString(R.string.status_loaded_no_subtitle))
-            return
-        }
-        if (paragraphMode == isParagraphMode) return
-        isParagraphMode = paragraphMode
-        if (isParagraphMode && audioFile != null) {
-            currentParagraph = paragraphIndexAt(player?.currentPosition?.toLong() ?: 0L)
-            val start = segmentStartMs().toInt()
-            player?.seekTo(start)
-            seekBar.progress = start
-        }
-        if (audioFile != null) {
-            status(
-                if (isParagraphMode) {
-                    getString(R.string.status_mode_paragraph, currentParagraph + 1)
-                } else {
-                    getString(R.string.status_mode_whole)
-                }
-            )
-        }
-        refreshUi()
-    }
-
-    private fun selectModeInternal(paragraphMode: Boolean) {
-        suppressModeCallback = true
-        rbParagraph.isChecked = paragraphMode
-        rbWhole.isChecked = !paragraphMode
-        suppressModeCallback = false
-        isParagraphMode = paragraphMode
-    }
-
     private fun paragraphIndexAt(position: Long): Int {
         if (subtitleParagraphs.isEmpty()) return 0
         for (index in subtitleParagraphs.indices) {
@@ -1843,53 +1025,22 @@ class MainActivity : Activity() {
         return subtitleParagraphs.lastIndex
     }
 
-    private fun segmentStartMs(): Long {
-        if (!isParagraphMode) return 0L
-        val paragraph = subtitleParagraphs.getOrNull(currentParagraph) ?: return 0L
-        return paragraph.startMs.coerceIn(0L, durationMs)
-    }
-
-    private fun segmentEndMs(): Long {
-        if (!isParagraphMode) return durationMs
-        val paragraph = subtitleParagraphs.getOrNull(currentParagraph) ?: return durationMs
-        val start = segmentStartMs()
-        val upper = durationMs.coerceAtLeast(start)
-        return paragraph.endMs.coerceIn(start, upper)
-            .coerceAtLeast((start + 200L).coerceAtMost(upper))
-    }
-
-    private fun displayEndMs(): Long {
-        return if (isParagraphMode && hasSubtitle()) segmentEndMs() else durationMs
-    }
-
-    private fun updateFocusMode() {
-        llSourceCard.visibility = if (focusMode) View.GONE else View.VISIBLE
-        val params = svContent.layoutParams ?: return
-        params.height = if (focusMode) {
-            focusContentHeightPx()
-        } else {
-            LinearLayout.LayoutParams.WRAP_CONTENT
+    private fun syncCaption(position: Long) {
+        if (!hasSubtitle()) return
+        val index = paragraphIndexAt(position)
+        if (index != currentParagraph) {
+            currentParagraph = index
+            if (hasActiveCaption()) {
+                renderContent()
+            }
         }
-        svContent.layoutParams = params
-    }
-
-    private fun focusContentHeightPx(): Int {
-        val density = resources.displayMetrics.density
-        val screenDp = resources.displayMetrics.heightPixels / density
-        val heightDp = (screenDp - 400f).coerceAtLeast(220f)
-        return (heightDp * density).roundToInt()
     }
 
     private fun refreshUi() {
         updateControls()
-        updateNav()
         updateTabs()
         renderContent()
         updateTime()
-        if (!hasActiveCaption()) {
-            focusMode = false
-        }
-        updateFocusMode()
     }
 
     private fun updateControls() {
@@ -1903,46 +1054,13 @@ class MainActivity : Activity() {
         btnPlay.isEnabled = !isBusy && hasPlayer
         btnBack.isEnabled = !isBusy && hasPlayer
         btnForward.isEnabled = !isBusy && hasPlayer
-        btnLoop.isEnabled = !isBusy && hasAudio
         seekBar.isEnabled = !isBusy && hasPlayer
 
         btnOriginal.isEnabled = learning
         btnTranslation.isEnabled = learning
         btnCompare.isEnabled = learning
-        btnEdit.isEnabled = !isBusy && hasAudio && (hasSubtitle().not() || isParagraphMode)
-        rbParagraph.isEnabled = learning
-        rbWhole.isEnabled = learning
 
         progressBar.visibility = if (isBusy) View.VISIBLE else View.GONE
-    }
-
-    private fun updateNav() {
-        llParagraphNav.visibility = if (isParagraphMode) View.VISIBLE else View.GONE
-        if (audioFile == null) {
-            tvParagraph.text = getString(R.string.no_file)
-            btnPrevParagraph.isEnabled = false
-            btnNextParagraph.isEnabled = false
-            return
-        }
-
-        if (isParagraphMode && hasSubtitle()) {
-            tvParagraph.text = if (completed.contains(currentParagraph)) {
-                getString(R.string.paragraph_done_label, currentParagraph + 1, paragraphCount)
-            } else {
-                getString(R.string.paragraph_label, currentParagraph + 1, paragraphCount)
-            }
-            btnPrevParagraph.isEnabled = !isBusy && currentParagraph > 0
-            btnNextParagraph.isEnabled = !isBusy &&
-                (currentParagraph < paragraphCount - 1 || canAppendParagraph())
-        } else {
-            tvParagraph.text = if (wholeDone) {
-                getString(R.string.whole_done_label)
-            } else {
-                getString(R.string.whole_label, formatTime(durationMs))
-            }
-            btnPrevParagraph.isEnabled = false
-            btnNextParagraph.isEnabled = false
-        }
     }
 
     private fun updateTabs() {
@@ -1952,8 +1070,9 @@ class MainActivity : Activity() {
     }
 
     private fun renderContent() {
+        tvContent.visibility = View.VISIBLE
+
         if (audioFile == null) {
-            tvContent.visibility = View.VISIBLE
             tvContent.setTextColor(getColor(R.color.text_secondary))
             tvContent.text = getString(R.string.status_ready)
             svContent.scrollTo(0, 0)
@@ -1961,7 +1080,6 @@ class MainActivity : Activity() {
         }
 
         if (!hasSubtitle()) {
-            tvContent.visibility = View.VISIBLE
             tvContent.setTextColor(getColor(R.color.text_secondary))
             tvContent.text = getString(R.string.text_no_subtitle)
             svContent.scrollTo(0, 0)
@@ -1969,768 +1087,105 @@ class MainActivity : Activity() {
         }
 
         if (activeTabs.isEmpty()) {
-            tvContent.visibility = View.VISIBLE
             tvContent.setTextColor(getColor(R.color.text_secondary))
-            tvContent.text = getString(R.string.blind_locked)
+            tvContent.text = getString(R.string.blind_mode)
             svContent.scrollTo(0, 0)
             return
         }
 
-        tvContent.visibility = View.VISIBLE
         tvContent.setTextColor(getColor(R.color.text_primary))
-
-        if (activeTabs.contains(MaterialTab.COMPARE)) {
-            val text = buildBilingualText()
-            tvContent.text = text.ifBlank { getString(R.string.empty_material) }
-            svContent.scrollTo(0, 0)
-            return
-        }
-
-        val parts = mutableListOf<String>()
-        if (activeTabs.contains(MaterialTab.ORIGINAL)) {
-            parts.add(buildOriginalText())
-        }
-        if (activeTabs.contains(MaterialTab.TRANSLATION)) {
-            parts.add(buildTranslationText())
-        }
-        val text = parts.filter { it.isNotBlank() }.joinToString("\n\n")
-        tvContent.text = text.ifBlank { getString(R.string.empty_material) }
-        svContent.scrollTo(0, 0)
+        tvContent.text = buildCaptionSpanned()
+        tvContent.post { scrollToCurrentLine() }
     }
 
-    private fun buildOriginalText(): String {
-        return materials.getOrNull(currentParagraph)?.original.orEmpty()
-    }
+    private fun buildCaptionSpanned(): SpannableStringBuilder {
+        val builder = SpannableStringBuilder()
+        val normalColor = getColor(R.color.text_secondary)
+        val highlightColor = getColor(R.color.text_primary)
+        val highlightBackground = getColor(R.color.primary_soft)
+        val index = currentParagraph
 
-    private fun buildTranslationText(): String {
-        val fromMaterial = materials.getOrNull(currentParagraph)?.translation.orEmpty()
-        if (fromMaterial.isNotBlank()) return fromMaterial
-        return translationParagraphs.getOrNull(currentParagraph)?.text.orEmpty()
-    }
-
-    private fun buildBilingualText(): String {
-        val original = buildOriginalText()
-        val translation = buildTranslationText()
-        if (original.isBlank() && translation.isBlank()) return ""
-        return buildString {
-            if (original.isNotBlank()) {
-                append(getString(R.string.tab_original))
-                append("\n")
-                append(original)
+        for (i in materials.indices) {
+            val start = builder.length
+            if (i == index) {
+                currentLineOffset = start
             }
-            if (translation.isNotBlank()) {
-                if (isNotEmpty()) append("\n\n")
-                append(getString(R.string.tab_translation))
-                append("\n")
-                append(translation)
-            }
-        }
-    }
+            val block = buildMaterialBlock(materials[i], i)
+            if (block.isBlank()) continue
 
-    private fun showEditMaterial() {
-        if (audioFile == null) return
-        if (hasSubtitle() && !isParagraphMode) {
-            status(getString(R.string.edit_whole_hint))
-            return
-        }
-
-        var creating = !hasSubtitle()
-        var index = currentParagraph.coerceAtLeast(0)
-        var baseline = ""
-        var pendingExit = false
-        var creationSavedViaDialog = false
-
-        var playPauseTicker: Runnable? = null
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(2), dp(20), 0)
-        }
-
-        fun addLabel(text: String): TextView {
-            val label = TextView(this).apply {
-                this.text = text
-                setTextColor(getColor(R.color.text_secondary))
-                textSize = 12f
-                setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-            }
-            container.addView(
-                label,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    topMargin = dp(10)
-                    bottomMargin = dp(4)
-                }
-            )
-            return label
-        }
-
-        fun addInput(value: String, hint: String, lines: Int): EditText {
-            val input = EditText(this).apply {
-                setText(value)
-                this.hint = hint
-                setTextColor(getColor(R.color.text_primary))
-                setHintTextColor(getColor(R.color.text_tertiary))
-                textSize = 13f
-                gravity = Gravity.TOP or Gravity.START
-                setSingleLine(false)
-                minLines = lines
-                maxLines = lines + 8
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                    android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                setBackgroundResource(R.drawable.bg_keyword)
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-            }
-            container.addView(
-                input,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(8) }
-            )
-            return input
-        }
-
-        fun addTimeRow(label: String, value: Long): EditText {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val caption = TextView(this).apply {
-                text = label
-                setTextColor(getColor(R.color.text_primary))
-                textSize = 13f
-                setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-            }
-            row.addView(
-                caption,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { rightMargin = dp(10) }
-            )
-            val input = EditText(this).apply {
-                setText(formatEditTime(value))
-                setTextColor(getColor(R.color.text_primary))
-                textSize = 13f
-                setSingleLine(true)
-                hint = getString(R.string.edit_time_hint)
-                setHintTextColor(getColor(R.color.text_tertiary))
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                    android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                setTypeface(Typeface.MONOSPACE)
-                setBackgroundResource(R.drawable.bg_keyword)
-                setPadding(dp(10), dp(7), dp(10), dp(7))
-                setTextIsSelectable(true)
-            }
-            row.addView(
-                input,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
-            container.addView(
-                row,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(8) }
-            )
-            return input
-        }
-
-        val navRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val btnNavPrev = Button(this, null, 0, R.style.Widget_Hear_Button_Secondary).apply {
-            text = getString(R.string.previous_paragraph)
-            textSize = 13f
-            minHeight = 0
-            minimumHeight = 0
-        }
-        val navLabel = TextView(this).apply {
-            gravity = Gravity.CENTER
-            setTextColor(getColor(R.color.text_secondary))
-            textSize = 12f
-            setTypeface(Typeface.create("monospace", Typeface.NORMAL))
-            maxLines = 1
-        }
-        val btnNavNext = Button(this, null, 0, R.style.Widget_Hear_Button_Secondary).apply {
-            text = getString(R.string.next_paragraph)
-            textSize = 13f
-            minHeight = 0
-            minimumHeight = 0
-        }
-        navRow.addView(
-            btnNavPrev,
-            LinearLayout.LayoutParams(0, dp(40), 1f)
-        )
-        navRow.addView(
-            navLabel,
-            LinearLayout.LayoutParams(0, dp(40), 1.3f)
-        )
-        navRow.addView(
-            btnNavNext,
-            LinearLayout.LayoutParams(0, dp(40), 1f).apply { leftMargin = dp(8) }
-        )
-        container.addView(
-            navRow,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(4) }
-        )
-
-        val etStart = addTimeRow(getString(R.string.edit_start_time), 0L)
-
-        val lbOriginal = addLabel(getString(R.string.edit_original_with_name, subtitleName.ifBlank { "-" }))
-        val etOriginal = addInput("", "", 5)
-        val lbTranslation = addLabel(getString(R.string.edit_translation_with_name, translationSubtitleName.ifBlank { "-" }))
-        val etTranslation = addInput("", "", 5)
-
-        val scroll = ScrollView(this).apply {
-            addView(container)
-            isFillViewport = false
-        }
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(getString(R.string.edit_title, index + 1))
-            .setView(scroll)
-            .setNeutralButton(R.string.play, null)
-            .setNegativeButton(R.string.save, null)
-            .setPositiveButton(R.string.back, null)
-            .create()
-
-        fun defaultStartFor(target: Int): Long {
-            val material = materials.getOrNull(target)
-            val paragraph = subtitleParagraphs.getOrNull(target)
-            return material?.startMs?.takeIf { it >= 0L }
-                ?: paragraph?.startMs
-                ?: 0L
-        }
-
-        fun snapshot(): String {
-            return listOf(
-                etStart.text.toString().trim(),
-                etOriginal.text.toString().trim(),
-                etTranslation.text.toString().trim()
-            ).joinToString("\u0000")
-        }
-
-        fun refreshFields() {
-            val count = maxOf(paragraphCount, materials.size)
-            index = index.coerceIn(0, (count - 1).coerceAtLeast(0))
-            val material = materials.getOrNull(index) ?: ParagraphMaterial("", "", emptyList())
-            val start = defaultStartFor(index)
-            etStart.setText(formatEditTime(start))
-            etOriginal.setText(material.original)
-            etTranslation.setText(material.translation)
-            lbOriginal.text = getString(
-                R.string.edit_original_with_name,
-                subtitleName.ifBlank { "-" }
-            )
-            lbTranslation.text = getString(
-                R.string.edit_translation_with_name,
-                translationSubtitleName.ifBlank { "-" }
-            )
-            navRow.visibility = if (creating) View.GONE else View.VISIBLE
-            navLabel.text = if (hasSubtitle()) {
-                getString(R.string.paragraph_label, index + 1, paragraphCount)
-            } else {
-                getString(R.string.edit_title, index + 1)
-            }
-            btnNavPrev.isEnabled = !creating && index > 0
-            btnNavNext.isEnabled = !creating && index < paragraphCount - 1
-            dialog.setTitle(getString(R.string.edit_title, index + 1))
-            baseline = snapshot()
-        }
-
-        fun handleCreationSaved() {
-            creationSavedViaDialog = true
-            creating = false
-            index = 0
-            refreshFields()
-            updateNav()
-            renderContent()
-            if (pendingExit) {
-                pendingExit = false
-                dialog.dismiss()
-            } else {
-                status(getString(R.string.status_subtitle_created, subtitleName))
-            }
-            editCreateSavedCallback = null
-            editCreateDismissedCallback = null
-        }
-
-        fun handleCreationDismissed() {
-            if (!creationSavedViaDialog && !pendingSaveSubtitle && !pendingSaveTranslation) {
-                pendingExit = false
-                editCreateSavedCallback = null
-                editCreateDismissedCallback = null
-            }
-        }
-
-        fun performSave(): Boolean {
-            val startMs = parseEditTimeInput(etStart.text.toString())
-            if (startMs == null) {
-                etStart.error = getString(R.string.edit_time_invalid)
-                pendingExit = false
-                return false
-            }
-            // LRC 只有开始时间：校验时间必须晚于上一段、早于下一段
-            val prevStart = materials.getOrNull(index - 1)?.startMs?.takeIf { it >= 0L }
-            val nextStart = materials.getOrNull(index + 1)?.startMs?.takeIf { it >= 0L }
-            if ((prevStart != null && startMs <= prevStart) ||
-                (nextStart != null && startMs >= nextStart)
-            ) {
-                etStart.error = getString(R.string.edit_time_order)
-                pendingExit = false
-                return false
-            }
-            val updated = ParagraphMaterial(
-                etOriginal.text.toString().trim(),
-                etTranslation.text.toString().trim(),
-                materials.getOrNull(index)?.keywords ?: emptyList(),
-                startMs,
-                -1L
-            )
-            ensureMaterialSlots(index)
-            materials[index] = updated
-
-            if (creating) {
-                saveMaterials()
-                pendingSaveTree = null
-                pendingSaveName = defaultSubtitleName()
-                creationSavedViaDialog = false
-                val savedCallback: () -> Unit = { handleCreationSaved() }
-                val dismissedCallback: () -> Unit = { handleCreationDismissed() }
-                editCreateSavedCallback = savedCallback
-                editCreateDismissedCallback = dismissedCallback
-                showSaveSubtitleDialog(
-                    translation = false,
-                    onSaved = savedCallback,
-                    onDismissed = dismissedCallback
+            builder.append(block)
+            val end = builder.length
+            if (i == index) {
+                builder.setSpan(
+                    ForegroundColorSpan(highlightColor),
+                    start,
+                    end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
-                return false
+                builder.setSpan(
+                    StyleSpan(Typeface.BOLD),
+                    start,
+                    end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                builder.setSpan(
+                    BackgroundColorSpan(highlightBackground),
+                    start,
+                    end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            } else {
+                builder.setSpan(
+                    ForegroundColorSpan(normalColor),
+                    start,
+                    end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
             }
-
-            updateParagraphStart(index, startMs)
-            updateParagraphContent(index, updated.original)
-            updateTranslationParagraph(index, updated.translation, startMs)
-
-            val originalSaved = persistOriginalSubtitle()
-            var translationSaved = true
-            if (translationSubtitleUri != null) {
-                translationSaved = persistTranslationSubtitle()
-            }
-            saveMaterials()
-            updateNav()
-            renderContent()
-            updateControls()
-            updateTime()
-            updateTabs()
-            val needsTranslationFile = updated.translation.isNotBlank() && translationSubtitleUri == null
-            if (!originalSaved) {
-                status(getString(R.string.status_original_save_failed))
-                pendingExit = false
-                return false
-            }
-            if (!translationSaved) {
-                status(getString(R.string.status_translation_save_failed))
-                pendingExit = false
-                return false
-            }
-            baseline = snapshot()
-            status(getString(R.string.status_edit_saved_continue))
-            if (needsTranslationFile) {
-                pendingSaveTree = null
-                pendingSaveName = defaultTranslationSubtitleName()
-                showSaveSubtitleDialog(translation = true)
-            }
-            return true
+            builder.append("\n\n")
         }
+        return builder
+    }
 
-        fun loadIndex(target: Int) {
-            index = target
-            currentParagraph = target
-            refreshFields()
-            updateNav()
-            renderContent()
-            status(getString(R.string.status_seek_paragraph, target + 1))
-        }
-
-        fun requestNavigate(delta: Int) {
-            val target = index + delta
-            if (target < 0) {
-                status(getString(R.string.status_first_paragraph))
-                return
-            }
-            if (target >= paragraphCount) {
-                status(getString(R.string.status_last_paragraph))
-                return
-            }
-            if (snapshot() == baseline) {
-                loadIndex(target)
-                return
-            }
-            AlertDialog.Builder(this)
-                .setTitle(R.string.unsaved_title)
-                .setMessage(R.string.unsaved_nav_message)
-                .setPositiveButton(R.string.save) { _, _ ->
-                    if (performSave()) loadIndex(target)
-                }
-                .setNeutralButton(R.string.continue_without_save) { _, _ -> loadIndex(target) }
-                .setNegativeButton(R.string.cancel, null)
-                .show()
-        }
-
-        fun handleBack() {
-            if (snapshot() == baseline) {
-                dialog.dismiss()
-                return
-            }
-            AlertDialog.Builder(this)
-                .setTitle(R.string.unsaved_title)
-                .setMessage(R.string.unsaved_exit_message)
-                .setPositiveButton(R.string.save_and_exit) { _, _ ->
-                    pendingExit = true
-                    if (performSave()) {
-                        pendingExit = false
-                        dialog.dismiss()
+    private fun buildMaterialBlock(material: ParagraphMaterial, index: Int): String {
+        return when {
+            activeTabs.contains(MaterialTab.COMPARE) -> {
+                val original = material.original
+                    .ifBlank { subtitleParagraphs.getOrNull(index)?.text.orEmpty() }
+                val translation = material.translation
+                    .ifBlank { translationParagraphs.getOrNull(index)?.text.orEmpty() }
+                buildString {
+                    if (original.isNotBlank()) append(original)
+                    if (translation.isNotBlank()) {
+                        if (isNotEmpty()) append("\n")
+                        append(translation)
                     }
                 }
-                .setNeutralButton(R.string.exit_without_save) { _, _ -> dialog.dismiss() }
-                .setNegativeButton(R.string.cancel, null)
-                .show()
-        }
-
-
-        btnNavPrev.setOnClickListener { requestNavigate(-1) }
-        btnNavNext.setOnClickListener { requestNavigate(1) }
-
-        dialog.setOnShowListener {
-            val playPause = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
-            fun refreshPlayPause() {
-                playPause.text = getString(
-                    if (player?.isPlaying == true) R.string.pause else R.string.play
-                )
             }
-            playPause.setOnClickListener {
-                togglePlay()
-                refreshPlayPause()
+
+            activeTabs.contains(MaterialTab.TRANSLATION) -> {
+                material.translation
+                    .ifBlank { translationParagraphs.getOrNull(index)?.text.orEmpty() }
             }
-            refreshPlayPause()
-            val ticker = object : Runnable {
-                override fun run() {
-                    refreshPlayPause()
-                    uiHandler.postDelayed(this, 250L)
-                }
-            }
-            playPauseTicker = ticker
-            uiHandler.post(ticker)
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setOnClickListener { performSave() }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener { handleBack() }
-        }
-        dialog.setOnDismissListener {
-            playPauseTicker?.let { uiHandler.removeCallbacks(it) }
-            playPauseTicker = null
-            editCreateSavedCallback = null
-            editCreateDismissedCallback = null
-        }
-        dialog.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                handleBack()
-                true
-            } else {
-                false
+
+            else -> {
+                material.original
+                    .ifBlank { subtitleParagraphs.getOrNull(index)?.text.orEmpty() }
             }
         }
-        dialog.setCanceledOnTouchOutside(false)
-        dialog.setCancelable(false)
-        refreshFields()
-        dialog.show()
     }
 
-    private fun defaultSubtitleName(): String {
-        val base = baseName(sourceName)
-        return if (base.isBlank()) "subtitle.lrc" else "$base.lrc"
-    }
-
-    private fun defaultTranslationSubtitleName(): String {
-        val base = baseName(sourceName)
-        return if (base.isBlank()) "translation_zh.lrc" else "${base}_zh.lrc"
-    }
-
-    private fun normalizeSubtitleName(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return ""
-        return if (extensionOf(trimmed).isBlank()) "$trimmed.lrc" else trimmed
-    }
-
-    private fun showSaveSubtitleDialog(
-        translation: Boolean = false,
-        onSaved: (() -> Unit)? = null,
-        onDismissed: (() -> Unit)? = null
-    ) {
-        val savedHandler = onSaved ?: if (!translation) editCreateSavedCallback else null
-        val dismissedHandler = onDismissed ?: if (!translation) editCreateDismissedCallback else null
-        pendingSaveSubtitle = false
-        pendingSaveTranslation = false
-        if (!translation && !hasSubtitle() && materials.isEmpty()) {
-            materials.add(ParagraphMaterial("", "", emptyList()))
+    private fun scrollToCurrentLine() {
+        val layout = tvContent.layout ?: return
+        if (tvContent.text.isEmpty()) {
+            svContent.scrollTo(0, 0)
+            return
         }
-        if (pendingSaveName.isBlank()) {
-            pendingSaveName = if (translation) {
-                defaultTranslationSubtitleName()
-            } else {
-                defaultSubtitleName()
-            }
-        }
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(2), dp(20), 0)
-        }
-
-        fun addLabel(text: String) {
-            val label = TextView(this).apply {
-                this.text = text
-                setTextColor(getColor(R.color.text_secondary))
-                textSize = 12f
-                setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-            }
-            container.addView(
-                label,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    topMargin = dp(10)
-                    bottomMargin = dp(4)
-                }
-            )
-        }
-
-        addLabel(getString(R.string.save_subtitle_path))
-        val pathRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundResource(R.drawable.bg_keyword)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-        }
-        val pathText = TextView(this).apply {
-            text = pendingSaveTree?.let { treeDisplayName(it) }
-                ?: getString(R.string.save_subtitle_path_default)
-            setTextColor(getColor(R.color.text_primary))
-            textSize = 13f
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-        }
-        val choosePath = TextView(this).apply {
-            text = getString(R.string.choose_path)
-            setTextColor(getColor(R.color.secondary_text))
-            textSize = 12f
-            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-            gravity = Gravity.CENTER
-            setPadding(dp(10), dp(6), dp(2), dp(6))
-            isClickable = true
-            isFocusable = true
-        }
-        pathRow.addView(
-            pathText,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        pathRow.addView(
-            choosePath,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-        container.addView(
-            pathRow,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
-        )
-
-        addLabel(getString(R.string.save_subtitle_name))
-        val nameInput = EditText(this).apply {
-            setText(pendingSaveName)
-            hint = getString(R.string.save_subtitle_name_hint)
-            setTextColor(getColor(R.color.text_primary))
-            setHintTextColor(getColor(R.color.text_tertiary))
-            textSize = 13f
-            setSingleLine(true)
-            setBackgroundResource(R.drawable.bg_keyword)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-        }
-        container.addView(
-            nameInput,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
-        )
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(
-                if (translation) R.string.save_translation_title else R.string.save_subtitle_title
-            )
-            .setView(container)
-            .setPositiveButton(R.string.save, null)
-            .setNegativeButton(R.string.cancel, null)
-            .create()
-
-        dialog.setOnShowListener {
-            choosePath.setOnClickListener {
-                pendingSaveName = nameInput.text.toString()
-                pendingSaveSubtitle = !translation
-                pendingSaveTranslation = translation
-                dialog.dismiss()
-                requestSaveFolder(translation)
-            }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
-                val name = normalizeSubtitleName(nameInput.text.toString())
-                if (name.isBlank()) {
-                    status(getString(R.string.save_subtitle_name_hint))
-                    return@setOnClickListener
-                }
-                pendingSaveName = name
-                val saved = if (translation) {
-                    finishCreateTranslation(name)
-                } else {
-                    finishCreateSubtitle(name)
-                }
-                if (saved) {
-                    savedHandler?.invoke()
-                    dialog.dismiss()
-                }
-            }
-        }
-        dialog.setOnDismissListener {
-            dismissedHandler?.invoke()
-        }
-        dialog.show()
-    }
-
-    private fun requestSaveFolder(translation: Boolean = false) {
-        try {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                )
-            }
-            startActivityForResult(intent, REQ_SAVE_TREE)
-        } catch (_: Exception) {
-            status(getString(R.string.status_folder_auth_failed))
-            showSaveSubtitleDialog(translation)
-        }
-    }
-
-    private fun finishCreateSubtitle(name: String): Boolean {
-        if (materials.isEmpty()) {
-            materials.add(ParagraphMaterial("", "", emptyList()))
-        }
-        val preset = materials.toList()
-        val raw = buildSubtitleLrc(preset, durationMs)
-        if (!saveSubtitleFile(name, raw)) {
-            status(getString(R.string.status_save_failed_generic))
-            showSaveFailureDialog()
-            return false
-        }
-        subtitleFromScratch = true
-        prefs.edit()
-            .putString(KEY_CUSTOM_SUBTITLE_NAME, name)
-            .putString(
-                KEY_CUSTOM_SUBTITLE_TARGET,
-                savedSubtitleUri?.toString() ?: savedSubtitleFile?.absolutePath.orEmpty()
-            )
-            .apply()
-        currentParagraph = 0
-        val targetUri = savedSubtitleUri ?: savedSubtitleFile?.let { Uri.fromFile(it) }
-        if (!applySubtitleInternal(
-                raw,
-                name,
-                persist = true,
-                presetMaterials = preset,
-                uri = targetUri
-            )
-        ) {
-            status(getString(R.string.subtitle_invalid))
-            return false
-        }
-        selectModeInternal(true)
-        saveMaterials()
-        val start = segmentStartMs().toInt()
-        player?.seekTo(start)
-        seekBar.progress = start
-        status(getString(R.string.status_subtitle_created, name))
-        refreshUi()
-        return true
-    }
-
-    private fun finishCreateTranslation(name: String): Boolean {
-        val raw = buildTranslationSubtitleLrc()
-        if (raw.isBlank()) {
-            status(getString(R.string.empty_material))
-            return false
-        }
-        val target = saveContentToFile(name, raw, pendingSaveTree)
-        if (target == null) {
-            status(getString(R.string.status_translation_save_failed))
-            showSaveFailureDialog()
-            return false
-        }
-        translationSubtitleUri = target
-        translationSubtitleName = name
-        translationSubtitleRaw = raw
-        translationParagraphs = SubtitleParser.parse(raw, durationMs)
-        etSubtitleTranslation.setText(name)
-        cacheTranslationSubtitle(raw, name)
-        prefs.edit()
-            .putString(KEY_LAST_TRANSLATION_SUBTITLE_URI, target.toString())
-            .apply()
-        saveMaterials()
-        status(getString(R.string.status_translation_subtitle_saved, name))
-        refreshUi()
-        return true
-    }
-
-    private fun showSaveFailureDialog() {
-        val builder = AlertDialog.Builder(this)
-            .setTitle(R.string.save_permission_title)
-        if (audioUri == null) {
-            builder.setMessage(R.string.status_save_no_audio_uri)
-                .setPositiveButton(R.string.pick_file) { _, _ -> pickFile() }
-        } else {
-            builder.setMessage(R.string.save_permission_message)
-                .setPositiveButton(R.string.storage_permission_grant) { _, _ ->
-                    requestFolderAccess()
-                }
-        }
-        builder.setNegativeButton(R.string.cancel, null)
-        builder.show()
-    }
-
-    private fun showAbout() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.about_title)
-            .setMessage(R.string.about_message)
-            .setPositiveButton(R.string.about_ok, null)
-            .show()
-    }
-
-    private fun showCompletionDialog(title: String, message: String) {
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setMessage(message)
-            .setPositiveButton(R.string.about_ok, null)
-            .show()
+        val offset = currentLineOffset.coerceIn(0, tvContent.text.length)
+        val line = layout.getLineForOffset(offset)
+        val lineTop = layout.getLineTop(line)
+        val target = lineTop - (svContent.height / 3)
+        svContent.smoothScrollTo(0, target.coerceAtLeast(0))
     }
 
     private fun updateTime() {
@@ -2738,7 +1193,7 @@ class MainActivity : Activity() {
         tvTime.text = getString(
             R.string.time_format,
             formatTime(current),
-            formatTime(displayEndMs())
+            formatTime(durationMs)
         )
     }
 
@@ -2771,10 +1226,6 @@ class MainActivity : Activity() {
         updateControls()
     }
 
-    private fun status(message: String) {
-        tvStatus.text = message
-    }
-
     private fun formatTime(ms: Long): String {
         val safe = ms.coerceAtLeast(0L)
         val totalTenths = safe / 100
@@ -2785,8 +1236,12 @@ class MainActivity : Activity() {
         return String.format(Locale.US, "%02d:%02d.%d", minutes, seconds, tenths)
     }
 
-    private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).roundToInt()
+    private fun showAbout() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.about_title)
+            .setMessage(R.string.about_message)
+            .setPositiveButton(R.string.about_ok, null)
+            .show()
     }
 
     override fun onDestroy() {

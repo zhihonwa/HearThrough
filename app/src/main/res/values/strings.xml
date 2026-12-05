@@ -46,6 +46,7 @@
     <string name="tab_translation">翻译</string>
     <string name="tab_compare">对照</string>
     <string name="blind_locked">盲听阶段 · 文本已隐藏</string>
+    <string name="blind_mode">盲听中 · 未显示字幕，点选下方「原文 / 翻译 / 对照」查看字幕</string>
     <string name="paragraph_translation">第 %1$d 段翻译</string>
     <string name="empty_material">这一段还没有文稿，点右上角「编辑」添加。</string>
     <string name="status_ready">选择一首 MP3，开始听透练习</string>
@@ -79,7 +80,7 @@
     <string name="version_label">v1.14</string>
     <string name="version_content_description">关于 听透/HearThrough</string>
     <string name="about_title">关于 听透/HearThrough</string>
-    <string name="about_message">听透/HearThrough 是一款专注外语精听的本地应用。它把音频按段落拆分，带你完成：盲听 → 原文对照 → 双语对照 → 回到盲听复测，直到真正听透。\n\n所有练习都在设备本地完成，不会上传音频。\n\n小提示：当前版本仅支持 MP3 音频与 LRC 字幕文件。\n\n版本 v1.14\n作者：zhihonwa</string>
+    <string name="about_message">听透/HearThrough 是一款专注外语精听的本地应用。导入 MP3 与 LRC 字幕即可开始练习：盲听时只播放音频；点选「原文 / 翻译 / 对照」后，字幕会随播放进度滚动并高亮当前句，像卡拉 OK 歌词一样跟读。整篇默认持续循环播放，直到你主动暂停。\n\n所有练习都在设备本地完成，不会上传音频。\n\n小提示：当前版本仅支持 MP3 音频与 LRC 字幕文件。\n\n版本 v1.14\n作者：zhihonwa</string>
     <string name="about_ok">知道了</string>
     <string name="edit_title">编辑第 %1$d 段字幕</string>
     <string name="edit_start_time">起始</string>
