@@ -17,7 +17,10 @@ data class SubtitleParagraph(
  */
 object SubtitleParser {
 
-    // 匹配 LRC 时间标签，例如 [01:23.45] / [01:23.456] / [123:45.6]
+    /** 句子起始时间的最小精度（毫秒）。解析、显示与 AB 定位均以 1ms 为准。 */
+    const val TIMESTAMP_PRECISION_MS = 1L
+
+    // 匹配 LRC 时间标签，例如 [01:23.45] / [01:23.456] / [123:45.6] / [01:23]
     private val TIME_TAG = Regex("\\[(\\d{1,4}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]")
 
     private const val DEFAULT_TAIL_MS = 5_000L
@@ -67,9 +70,15 @@ object SubtitleParser {
     }
 
     private fun toMillis(values: List<String>): Long {
-        val minutes = values[1].toLongOrNull() ?: 0L
-        val seconds = values[2].toLongOrNull() ?: 0L
-        val millis = (values[3] + "000").substring(0, 3).toLongOrNull() ?: 0L
+        val minutes = values.getOrNull(1)?.toLongOrNull() ?: 0L
+        val seconds = values.getOrNull(2)?.toLongOrNull() ?: 0L
+        val fraction = values.getOrNull(3).orEmpty()
+        // 毫秒片段：缺省为 0；`5` 视为 500ms，`45` 视为 450ms，`456` 视为 456ms。
+        val millis = if (fraction.isEmpty()) {
+            0L
+        } else {
+            (fraction + "000").substring(0, 3).toLongOrNull() ?: 0L
+        }
         return minutes * 60_000L + seconds * 1_000L + millis
     }
 }

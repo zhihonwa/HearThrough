@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.ScrollView
 import android.widget.TextView
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -47,22 +48,37 @@ class ABLoopOverlayView @JvmOverloads constructor(
             invalidate()
         }
 
+    /** A 点对应的时间（毫秒），显示在 A 标签旁。 */
+    var aTimeMs: Long = -1L
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    /** B 点对应的时间（毫秒），显示在 B 标签旁。 */
+    var bTimeMs: Long = -1L
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     /** 拖拽把 A / B 调整到新段落后回调。 */
     var onRangeAdjusted: ((aIndex: Int, bIndex: Int) -> Unit)? = null
 
-    private val lineWidth = dp(2.5f)
+    // 加粗标记线，配合高对比度荧光绿 / 珊瑚红，提升深色背景下的辨识度。
+    private val lineWidth = dp(4f)
     private val greenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF22C55E.toInt()
+        color = 0xFF00E676.toInt()
         strokeWidth = lineWidth
         strokeCap = Paint.Cap.ROUND
     }
     private val redPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFEF4444.toInt()
+        color = 0xFFFF5252.toInt()
         strokeWidth = lineWidth
         strokeCap = Paint.Cap.ROUND
     }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = dp(11f)
+        textSize = dp(12f)
         isFakeBoldText = true
     }
 
@@ -106,17 +122,27 @@ class ABLoopOverlayView @JvmOverloads constructor(
         if (!active) return
         lineTopFor(aIndex)?.let { y ->
             canvas.drawLine(0f, y, width.toFloat(), y, greenPaint)
-            drawLabel(canvas, "A", y, greenPaint)
+            drawLabel(canvas, "A " + formatTime(aTimeMs), y, greenPaint)
         }
         lineBottomFor(bIndex)?.let { y ->
             canvas.drawLine(0f, y, width.toFloat(), y, redPaint)
-            drawLabel(canvas, "B", y, redPaint)
+            drawLabel(canvas, "B " + formatTime(bTimeMs), y, redPaint)
         }
     }
 
     private fun drawLabel(canvas: Canvas, text: String, y: Float, paint: Paint) {
         labelPaint.color = paint.color
-        canvas.drawText(text, dp(6f), y - dp(3f), labelPaint)
+        canvas.drawText(text, dp(6f), y - dp(4f), labelPaint)
+    }
+
+    /** 以毫秒精度显示 A/B 点时间，便于精确确认循环区间。 */
+    private fun formatTime(ms: Long): String {
+        if (ms < 0L) return "--:--.---"
+        val millis = ms % 1000
+        val totalSeconds = ms / 1000
+        val seconds = totalSeconds % 60
+        val minutes = totalSeconds / 60
+        return String.format(Locale.US, "%02d:%02d.%03d", minutes, seconds, millis)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

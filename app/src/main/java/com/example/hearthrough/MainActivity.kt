@@ -56,7 +56,7 @@ class MainActivity : Activity() {
         const val KEY_TREE_URIS = "tree_uris"
         const val CACHE_SUBTITLE = "lesson_subtitle.lrc"
         const val CACHE_SUBTITLE_TRANSLATION = "lesson_subtitle_translation.lrc"
-        const val ORIGINAL_SUBTITLE_SUFFIX = ".en.lrc"
+        const val ORIGINAL_SUBTITLE_SUFFIX = ".lrc"
         const val TRANSLATION_SUBTITLE_SUFFIX = ".zh-CN.lrc"
     }
 
@@ -232,16 +232,30 @@ class MainActivity : Activity() {
         startActivityForResult(subtitlePickerIntent(), REQ_TRANSLATION_SUBTITLE)
     }
 
+    /**
+     * 字幕选择器：只开放文本类文件，隐藏 MP3 等音频；返回结果时再按 .lrc 后缀校验。
+     * SAF 只能按 MIME 过滤，无法直接按扩展名限制，因此这里用文本类 MIME 收紧可见范围，
+     * 并在 onActivityResult 中用 isLrcFile 兜底拒绝非 .lrc 文件。
+     */
     private fun subtitlePickerIntent(): Intent {
         return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
+            type = "text/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("text/plain", "application/lrc", "text/*")
+            )
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
                     Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
             )
         }
+    }
+
+    /** 仅允许 .lrc 字幕文件，MP3 等其它文件一律拒绝。 */
+    private fun isLrcFile(uri: Uri): Boolean {
+        return queryName(uri).endsWith(".lrc", ignoreCase = true)
     }
 
     @Deprecated("Deprecated in Java")
@@ -258,6 +272,10 @@ class MainActivity : Activity() {
             REQ_SUBTITLE -> {
                 if (resultCode != RESULT_OK) return
                 val uri = data?.data ?: return
+                if (!isLrcFile(uri)) {
+                    showSubtitleInvalidDialog()
+                    return
+                }
                 takePersistablePermission(uri)
                 loadSubtitleFromUri(uri)
             }
@@ -265,6 +283,10 @@ class MainActivity : Activity() {
             REQ_TRANSLATION_SUBTITLE -> {
                 if (resultCode != RESULT_OK) return
                 val uri = data?.data ?: return
+                if (!isLrcFile(uri)) {
+                    showSubtitleInvalidDialog()
+                    return
+                }
                 takePersistablePermission(uri)
                 loadTranslationSubtitleFromUri(uri)
             }
@@ -380,8 +402,10 @@ class MainActivity : Activity() {
                     translationFileName = foundTranslationName,
                     translationUri = foundTranslationUri
                 )
+                // 选择音频后自动加载同目录同名的 .lrc 原文字幕；
+                // 未匹配到时不再弹出文件选择对话框，用户可通过「原文」按钮手动选择。
                 if (foundRaw == null) {
-                    pickOriginalSubtitle(auto = true)
+                    showMissingSubtitleDialog()
                 }
             }
         }.start()
@@ -979,6 +1003,8 @@ class MainActivity : Activity() {
             abOverlay.active = true
             abOverlay.aIndex = abStartParagraph
             abOverlay.bIndex = abEndParagraph
+            abOverlay.aTimeMs = abStartMs
+            abOverlay.bTimeMs = abEndMs
             abOverlay.invalidate()
             btnAb.isSelected = true
             player?.seekTo(abStartMs.toInt())
@@ -989,6 +1015,8 @@ class MainActivity : Activity() {
             abOverlay.active = false
             abOverlay.aIndex = -1
             abOverlay.bIndex = -1
+            abOverlay.aTimeMs = -1L
+            abOverlay.bTimeMs = -1L
             abOverlay.invalidate()
             btnAb.isSelected = false
             Toast.makeText(this, R.string.status_ab_off, Toast.LENGTH_SHORT).show()
@@ -1004,6 +1032,9 @@ class MainActivity : Activity() {
         if (abEndMs <= abStartMs) {
             abEndMs = abStartMs + 200L
         }
+        abOverlay.aTimeMs = abStartMs
+        abOverlay.bTimeMs = abEndMs
+        abOverlay.invalidate()
     }
 
     private fun seekRelative(deltaMs: Int) {
@@ -1263,14 +1294,13 @@ class MainActivity : Activity() {
         updateControls()
     }
 
-    private fun formatTime(ms: Long): String {
-        val safe = ms.coerceAtLeast(0L)
-        val totalTenths = safe / 100
-        val tenths = totalTenths % 10
-        val totalSeconds = totalTenths / 10
+private fun formatTime(ms: Long): String {
+        val safe = ms.coerceAtLeast(0)
+        val millis = safe % 1000
+        val totalSeconds = safe / 1000
         val seconds = totalSeconds % 60
         val minutes = totalSeconds / 60
-        return String.format(Locale.US, "%02d:%02d.%d", minutes, seconds, tenths)
+        return String.format(Locale.US, "%02d:%02d.%03d", minutes, seconds, millis)
     }
 
     private fun showAbout() {
