@@ -48,6 +48,13 @@ class ABLoopOverlayView @JvmOverloads constructor(
             invalidate()
         }
 
+    /** 是否显示 1/3 定位指示线（当前播放段落的对齐基准）。 */
+    var anchorVisible: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     /** A 点对应的时间（毫秒），显示在 A 标签旁。 */
     var aTimeMs: Long = -1L
         set(value) {
@@ -82,6 +89,13 @@ class ABLoopOverlayView @JvmOverloads constructor(
         isFakeBoldText = true
     }
 
+    // 1/3 定位指示线：细线 + 低对比度，提示“当前播放段落对齐到这里”，
+    // 与 4dp 荧光绿/珊瑚红的 AB 线在粗细与颜色上均有明显区分。
+    private val anchorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x33FFFFFF
+        strokeWidth = dp(1f)
+    }
+
     private var dragTarget = TARGET_NONE
 
     private companion object {
@@ -99,40 +113,58 @@ class ABLoopOverlayView @JvmOverloads constructor(
 
     private fun lineTopFor(index: Int): Float? {
         val tv = contentView ?: return null
+        val sv = scrollView
         val layout = tv.layout ?: return null
         val range = ranges.getOrNull(index) ?: return null
         if (range.isEmpty()) return null
         val offset = range.first.coerceIn(0, layout.text.length)
         val line = layout.getLineForOffset(offset)
-        return tv.top + layout.getLineTop(line).toFloat()
+        // tv.top + lineTop 是 ScrollView 的内容坐标；overlay 与 ScrollView 的
+        // viewport 对齐，必须减去 scrollY 换算成屏幕坐标，否则字幕滚动后
+        // AB 线会画到屏幕外（表现为“点击 AB 后线不出现”）。
+        return tv.top + layout.getLineTop(line) - (sv?.scrollY ?: 0).toFloat()
     }
 
     private fun lineBottomFor(index: Int): Float? {
         val tv = contentView ?: return null
+        val sv = scrollView
         val layout = tv.layout ?: return null
         val range = ranges.getOrNull(index) ?: return null
         if (range.isEmpty()) return null
         val offset = range.last.coerceIn(0, layout.text.length)
         val line = layout.getLineForOffset(offset)
-        return tv.top + layout.getLineBottom(line).toFloat()
+        return tv.top + layout.getLineBottom(line) - (sv?.scrollY ?: 0).toFloat()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        // 1/3 定位指示线不依赖 AB 状态，只要字幕可见就常显
+        if (anchorVisible) {
+            val y = height / 3f
+            canvas.drawLine(0f, y, width.toFloat(), y, anchorPaint)
+        }
         if (!active) return
         lineTopFor(aIndex)?.let { y ->
             canvas.drawLine(0f, y, width.toFloat(), y, greenPaint)
-            drawLabel(canvas, "A " + formatTime(aTimeMs), y, greenPaint)
+            drawLabel(canvas, "A " + formatTime(aTimeMs), y, greenPaint, below = false)
         }
         lineBottomFor(bIndex)?.let { y ->
             canvas.drawLine(0f, y, width.toFloat(), y, redPaint)
-            drawLabel(canvas, "B " + formatTime(bTimeMs), y, redPaint)
+            // B 标签画在线下方，避免遮挡上方段落文本
+            drawLabel(canvas, "B " + formatTime(bTimeMs), y, redPaint, below = true)
         }
     }
 
-    private fun drawLabel(canvas: Canvas, text: String, y: Float, paint: Paint) {
+    private fun drawLabel(
+        canvas: Canvas,
+        text: String,
+        y: Float,
+        paint: Paint,
+        below: Boolean
+    ) {
         labelPaint.color = paint.color
-        canvas.drawText(text, dp(6f), y - dp(4f), labelPaint)
+        val baseline = if (below) y + dp(15f) else y - dp(4f)
+        canvas.drawText(text, dp(6f), baseline, labelPaint)
     }
 
     /** 以毫秒精度显示 A/B 点时间，便于精确确认循环区间。 */

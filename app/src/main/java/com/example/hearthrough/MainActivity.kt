@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.SpannableStringBuilder
@@ -20,6 +21,7 @@ import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -56,8 +58,11 @@ class MainActivity : Activity() {
         const val KEY_TREE_URIS = "tree_uris"
         const val CACHE_SUBTITLE = "lesson_subtitle.lrc"
         const val CACHE_SUBTITLE_TRANSLATION = "lesson_subtitle_translation.lrc"
-
         const val TRANSLATION_SUBTITLE_SUFFIX = ".zh-CN.lrc"
+
+        // 滑动字幕联动进度：拖动中的节流 seek 间隔；松手后等待惯性滚动结束的时间
+        const val SUBTITLE_SCROLL_SEEK_INTERVAL_MS = 150L
+        const val SUBTITLE_SCROLL_SETTLE_MS = 350L
     }
 
     private enum class MaterialTab {
@@ -118,6 +123,22 @@ class MainActivity : Activity() {
     private var abEndMs = 0L
     private var abStartParagraph = 0
     private var abEndParagraph = 0
+
+    // 滑动字幕联动进度：用户正在拖动字幕；拖动中抑制自动回位滚动并节流 seek
+    private var userScrollingSubtitle = false
+    private var lastScrollSeekAt = 0L
+
+    /** 松手后等惯性滚动结束，再做终值 seek 并把当前段落对齐回 1/3 处。 */
+    private val subtitleScrollEnd = object : Runnable {
+        override fun run() {
+            userScrollingSubtitle = false
+            seekFromSubtitleScroll(svContent.scrollY, throttle = false)
+            tvContent.post {
+                scrollToCurrentLine()
+                abOverlay.invalidate()
+            }
+        }
+    }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -183,7 +204,29 @@ class MainActivity : Activity() {
         btnForward.setOnClickListener { seekRelative(5000) }
         btnAb.setOnClickListener { toggleAbLoop() }
         abOverlay.onRangeAdjusted = { a, b -> onAbRangeAdjusted(a, b) }
-        svContent.setOnScrollChangeListener { _, _, _, _, _ -> abOverlay.invalidate() }
+        // 滑动字幕 = 拖动进度条：拖动中按滚动位置节流 seek；
+        // 程序自身的定位滚动（userScrollingSubtitle=false）不会触发 seek。
+        svContent.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            abOverlay.invalidate()
+            if (userScrollingSubtitle) {
+                seekFromSubtitleScroll(scrollY, throttle = true)
+            }
+        }
+        svContent.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    uiHandler.removeCallbacks(subtitleScrollEnd)
+                    userScrollingSubtitle = true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    // 不立即结束：留出惯性滚动的余量，滚动稳定后再做终值 seek 与 1/3 对齐
+                    uiHandler.removeCallbacks(subtitleScrollEnd)
+                    uiHandler.postDelayed(subtitleScrollEnd, SUBTITLE_SCROLL_SETTLE_MS)
+                }
+            }
+            false
+        }
         btnOriginal.setOnClickListener { toggleTab(MaterialTab.ORIGINAL) }
 
         btnCompare.setOnClickListener { toggleTab(MaterialTab.COMPARE) }
@@ -1299,6 +1342,7 @@ class MainActivity : Activity() {
             tvContent.setTextColor(getColor(R.color.text_secondary))
             tvContent.text = getString(R.string.status_ready)
             abOverlay.setBlockRanges(emptyList())
+            abOverlay.anchorVisible = false
             svContent.scrollTo(0, 0)
             return
         }
@@ -1307,6 +1351,7 @@ class MainActivity : Activity() {
             tvContent.setTextColor(getColor(R.color.text_secondary))
             tvContent.text = getString(R.string.text_no_subtitle)
             abOverlay.setBlockRanges(emptyList())
+            abOverlay.anchorVisible = false
             svContent.scrollTo(0, 0)
             return
         }
@@ -1315,6 +1360,7 @@ class MainActivity : Activity() {
             tvContent.setTextColor(getColor(R.color.text_secondary))
             tvContent.text = getString(R.string.blind_mode)
             abOverlay.setBlockRanges(emptyList())
+            abOverlay.anchorVisible = false
             svContent.scrollTo(0, 0)
             return
         }
@@ -1322,6 +1368,7 @@ class MainActivity : Activity() {
         tvContent.setTextColor(getColor(R.color.text_primary))
         tvContent.text = buildCaptionSpanned()
         abOverlay.setBlockRanges(captionBlockRanges)
+        abOverlay.anchorVisible = true
         abOverlay.invalidate()
         // 字幕文本更新后，TextView 的 layout 要到下一帧布局阶段才会重建；
         // 若在布局完成前绘制 AB 线，lineTopFor 会拿到旧 layout 而画不出线。
@@ -1406,7 +1453,82 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * 滑动字幕联动播放进度：把当前滚动位置换算为时间并 seek。
+     * 拖动过程中节流（SUBTITLE_SCROLL_SEEK_INTERVAL_MS），松手稳定后做一次精确终值 seek。
+     */
+    private fun seekFromSubtitleScroll(scrollY: Int, throttle: Boolean) {
+        val activePlayer = player ?: return
+        if (throttle) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastScrollSeekAt < SUBTITLE_SCROLL_SEEK_INTERVAL_MS) return
+            lastScrollSeekAt = now
+        }
+        val target = timeForScrollY(scrollY).coerceIn(0L, durationMs)
+        activePlayer.seekTo(target.toInt())
+        seekBar.progress = target.coerceIn(0L, seekBar.max.toLong()).toInt()
+        updateTime()
+        if (hasSubtitle()) {
+            // 段落变化时刷新高亮；用户拖动中 scrollToCurrentLine 会被抑制，不会抢滚动
+            syncCaption(target)
+        }
+    }
+
+    /**
+     * 将字幕滚动位置换算为播放时间：
+     * 视口上方 1/3 基准线所在的内容位置，落在哪两个段落起始行之间，
+     * 就按行距比例在两段的时间戳之间线性插值；首尾按边界值收敛。
+     */
+    private fun timeForScrollY(scrollY: Int): Long {
+        val layout = tvContent.layout
+            ?: return player?.currentPosition?.toLong() ?: 0L
+        if (subtitleParagraphs.isEmpty()) return 0L
+        if (captionBlockRanges.size != subtitleParagraphs.size) return 0L
+        val anchor = scrollY + svContent.height / 3
+
+        fun topAt(index: Int): Int {
+            val range = captionBlockRanges[index]
+            val offset = range.first.coerceIn(0, layout.text.length)
+            val line = layout.getLineForOffset(offset)
+            return tvContent.top + layout.getLineTop(line)
+        }
+
+        val lastIdx = subtitleParagraphs.lastIndex
+        if (anchor <= topAt(0)) {
+            return subtitleParagraphs.first().startMs.coerceAtLeast(0L)
+        }
+        if (anchor >= topAt(lastIdx)) {
+            // 末段起始行之后：按末段时长比例外推，封顶到音频总时长
+            val lastTop = topAt(lastIdx)
+            val prevTop = topAt((lastIdx - 1).coerceAtLeast(0))
+            val lastStart = subtitleParagraphs[lastIdx].startMs
+            val lastEnd = subtitleParagraphs[lastIdx].endMs
+            if (lastTop > prevTop && lastEnd > lastStart) {
+                val ratio = ((anchor - lastTop).toFloat() / (lastTop - prevTop))
+                    .coerceIn(0f, 1f)
+                return (lastStart + ratio * (lastEnd - lastStart))
+                    .toLong()
+                    .coerceAtMost(durationMs)
+            }
+            return lastStart
+        }
+        for (i in 0 until lastIdx) {
+            val t0 = topAt(i)
+            val t1 = topAt(i + 1)
+            if (anchor >= t0 && anchor < t1) {
+                if (t1 <= t0) return subtitleParagraphs[i].startMs
+                val ratio = (anchor - t0).toFloat() / (t1 - t0)
+                val start = subtitleParagraphs[i].startMs
+                val nextStart = subtitleParagraphs[i + 1].startMs
+                return (start + ratio * (nextStart - start)).toLong()
+            }
+        }
+        return subtitleParagraphs[lastIdx].startMs
+    }
+
     private fun scrollToCurrentLine() {
+        // 用户正在拖动字幕时不抢滚动，由松手后的 subtitleScrollEnd 统一对齐
+        if (userScrollingSubtitle) return
         val layout = tvContent.layout ?: return
         if (tvContent.text.isEmpty()) {
             svContent.scrollTo(0, 0)
@@ -1476,6 +1598,7 @@ private fun formatTime(ms: Long): String {
 
     override fun onDestroy() {
         super.onDestroy()
+        uiHandler.removeCallbacks(subtitleScrollEnd)
         releasePlayer()
     }
 }
