@@ -41,6 +41,11 @@
         <item name="android:textColor">@color/button_text_success</item>
     </style>
 
+    <style name="Widget.Hear.Button.Ab" parent="@style/Widget.Hear.Button">
+        <item name="android:background">@drawable/bg_button_ab</item>
+        <item name="android:textColor">@color/tab_text</item>
+    </style>
+
     <style name="Widget.Hear.Tab" parent="@android:style/Widget.Material.Button">
         <item name="android:minWidth">0dp</item>
         <item name="android:minHeight">0dp</item>

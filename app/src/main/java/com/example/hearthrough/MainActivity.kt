@@ -28,6 +28,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import java.io.File
 import java.io.IOException
 import java.nio.charset.Charset
@@ -39,7 +40,7 @@ class MainActivity : Activity() {
     private companion object {
         const val REQ_OPEN = 1001
         const val REQ_SUBTITLE = 1002
-        const val REQ_TREE = 1003
+
         const val REQ_TRANSLATION_SUBTITLE = 1004
         const val REQ_NOTIFICATION = 1005
         const val CACHE_DIR = "hearthrough"
@@ -50,7 +51,7 @@ class MainActivity : Activity() {
         const val KEY_LAST_SUBTITLE_URI = "last_subtitle_uri"
         const val KEY_LAST_TRANSLATION_SUBTITLE_NAME = "last_translation_subtitle_name"
         const val KEY_LAST_TRANSLATION_SUBTITLE_URI = "last_translation_subtitle_uri"
-        const val KEY_STORAGE_PROMPTED = "storage_prompted"
+
         const val KEY_NOTIFICATION_PROMPTED = "notification_prompted"
         const val KEY_TREE_URIS = "tree_uris"
         const val CACHE_SUBTITLE = "lesson_subtitle.lrc"
@@ -73,6 +74,8 @@ class MainActivity : Activity() {
     private lateinit var btnPlay: Button
     private lateinit var btnBack: Button
     private lateinit var btnForward: Button
+    private lateinit var btnAb: Button
+    private lateinit var abOverlay: ABLoopOverlayView
     private lateinit var btnOriginal: Button
 
     private lateinit var btnCompare: Button
@@ -109,17 +112,27 @@ class MainActivity : Activity() {
     private var translationSubtitleUri: Uri? = null
     private var playbackServiceActive = false
     private var currentLineOffset = 0
+    private var captionBlockRanges: List<IntRange> = emptyList()
+    private var abLoopEnabled = false
+    private var abStartMs = 0L
+    private var abEndMs = 0L
+    private var abStartParagraph = 0
+    private var abEndParagraph = 0
 
     private val ticker = object : Runnable {
         override fun run() {
             val activePlayer = player ?: return
             if (!userSeeking && activePlayer.isPlaying) {
-                val position = activePlayer.currentPosition.toLong()
+                var position = activePlayer.currentPosition.toLong()
+                if (abLoopEnabled && position >= abEndMs) {
+                    activePlayer.seekTo(abStartMs.toInt())
+                    position = abStartMs
+                }
                 seekBar.progress = position.coerceIn(0L, seekBar.max.toLong()).toInt()
                 updateTime()
                 syncCaption(position)
             }
-            uiHandler.postDelayed(this, 150L)
+            uiHandler.postDelayed(this, if (abLoopEnabled) 40L else 150L)
         }
     }
 
@@ -131,7 +144,7 @@ class MainActivity : Activity() {
         setupListeners()
         restoreLastAudio()
         refreshUi()
-        maybePromptStoragePermission()
+
         maybePromptNotificationPermission()
     }
 
@@ -155,6 +168,10 @@ class MainActivity : Activity() {
         llSourceCard = findViewById(R.id.llSourceCard)
         seekBar = findViewById(R.id.seekBar)
         progressBar = findViewById(R.id.progressBar)
+        btnAb = findViewById(R.id.btnAb)
+        abOverlay = findViewById(R.id.abOverlay)
+        abOverlay.contentView = tvContent
+        abOverlay.scrollView = svContent
     }
 
     private fun setupListeners() {
@@ -164,6 +181,9 @@ class MainActivity : Activity() {
         btnPlay.setOnClickListener { togglePlay() }
         btnBack.setOnClickListener { seekRelative(-5000) }
         btnForward.setOnClickListener { seekRelative(5000) }
+        btnAb.setOnClickListener { toggleAbLoop() }
+        abOverlay.onRangeAdjusted = { a, b -> onAbRangeAdjusted(a, b) }
+        svContent.setOnScrollChangeListener { _, _, _, _, _ -> abOverlay.invalidate() }
         btnOriginal.setOnClickListener { toggleTab(MaterialTab.ORIGINAL) }
 
         btnCompare.setOnClickListener { toggleTab(MaterialTab.COMPARE) }
@@ -249,20 +269,9 @@ class MainActivity : Activity() {
                 loadTranslationSubtitleFromUri(uri)
             }
 
-            REQ_TREE -> {
-                if (resultCode != RESULT_OK) return
-                val uri = data?.data ?: return
-                persistTreePermission(uri)
-            }
         }
     }
 
-    private fun maybePromptStoragePermission() {
-        if (prefs.getBoolean(KEY_STORAGE_PROMPTED, false)) return
-        if (!prefs.getStringSet(KEY_TREE_URIS, emptySet()).isNullOrEmpty()) return
-        prefs.edit().putBoolean(KEY_STORAGE_PROMPTED, true).apply()
-        showStoragePermissionDialog()
-    }
 
     private fun maybePromptNotificationPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
@@ -282,58 +291,10 @@ class MainActivity : Activity() {
                     REQ_NOTIFICATION
                 )
             }
-            .setNegativeButton(R.string.storage_permission_later, null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
-    private fun showStoragePermissionDialog() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.storage_permission_title)
-            .setMessage(R.string.storage_permission_message)
-            .setPositiveButton(R.string.storage_permission_grant) { _, _ -> requestFolderAccess() }
-            .setNegativeButton(R.string.storage_permission_later, null)
-            .show()
-    }
-
-    private fun requestFolderAccess() {
-        try {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                )
-            }
-            startActivityForResult(intent, REQ_TREE)
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun persistTreePermission(uri: Uri): Boolean {
-        var granted = false
-        try {
-            contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
-            granted = true
-        } catch (_: Exception) {
-        }
-        if (!granted) {
-            try {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: Exception) {
-                return false
-            }
-        }
-        val uris = prefs.getStringSet(KEY_TREE_URIS, emptySet()).orEmpty().toMutableSet()
-        uris.add(uri.toString())
-        prefs.edit().putStringSet(KEY_TREE_URIS, uris).apply()
-        return true
-    }
 
     private fun takePersistablePermission(uri: Uri) {
         try {
@@ -910,7 +871,10 @@ class MainActivity : Activity() {
             newPlayer.isLooping = true
             newPlayer.setOnCompletionListener {
                 val activePlayer = player ?: return@setOnCompletionListener
-                if (!activePlayer.isPlaying) {
+                if (abLoopEnabled) {
+                    activePlayer.seekTo(abStartMs.toInt())
+                    activePlayer.start()
+                } else if (!activePlayer.isPlaying) {
                     activePlayer.seekTo(0)
                     activePlayer.start()
                 }
@@ -971,7 +935,12 @@ class MainActivity : Activity() {
             stopPlaybackService()
             btnPlay.text = getString(R.string.play)
         } else {
-            if (activePlayer.currentPosition.toLong() >= durationMs - 100L) {
+            if (abLoopEnabled) {
+                val position = activePlayer.currentPosition.toLong()
+                if (position < abStartMs || position >= abEndMs) {
+                    activePlayer.seekTo(abStartMs.toInt())
+                }
+            } else if (activePlayer.currentPosition.toLong() >= durationMs - 100L) {
                 activePlayer.seekTo(0)
             }
             activePlayer.start()
@@ -979,6 +948,62 @@ class MainActivity : Activity() {
             btnPlay.text = getString(R.string.pause)
         }
         updateTime()
+    }
+
+    /**
+     * 切换 AB 循环状态。
+     * 进入选中态：暂停播放、确保原文可见、以当前段落起止为 A/B 点并绘制水平线。
+     * 退出选中态：清除水平线并停止 AB 循环，恢复正常播放。
+     */
+    private fun toggleAbLoop() {
+        if (audioFile == null || !hasSubtitle()) return
+        if (!abLoopEnabled) {
+            if (player?.isPlaying == true) {
+                player?.pause()
+                stopPlaybackService()
+                btnPlay.text = getString(R.string.play)
+            }
+            if (activeTabs.isEmpty()) {
+                activeTabs.clear()
+                activeTabs.add(MaterialTab.ORIGINAL)
+            }
+            val index = currentParagraph.coerceIn(0, subtitleParagraphs.lastIndex)
+            abLoopEnabled = true
+            abStartParagraph = index
+            abEndParagraph = index
+            abStartMs = subtitleParagraphs.getOrNull(index)?.startMs ?: 0L
+            abEndMs = subtitleParagraphs.getOrNull(index)?.endMs ?: durationMs
+            updateTabs()
+            updateSourceCardVisibility()
+            renderContent()
+            abOverlay.active = true
+            abOverlay.aIndex = abStartParagraph
+            abOverlay.bIndex = abEndParagraph
+            abOverlay.invalidate()
+            btnAb.isSelected = true
+            player?.seekTo(abStartMs.toInt())
+            updateTime()
+            Toast.makeText(this, R.string.status_ab_on, Toast.LENGTH_SHORT).show()
+        } else {
+            abLoopEnabled = false
+            abOverlay.active = false
+            abOverlay.aIndex = -1
+            abOverlay.bIndex = -1
+            abOverlay.invalidate()
+            btnAb.isSelected = false
+            Toast.makeText(this, R.string.status_ab_off, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun onAbRangeAdjusted(aIndex: Int, bIndex: Int) {
+        if (!abLoopEnabled) return
+        abStartParagraph = aIndex
+        abEndParagraph = bIndex
+        abStartMs = subtitleParagraphs.getOrNull(aIndex)?.startMs ?: abStartMs
+        abEndMs = subtitleParagraphs.getOrNull(bIndex)?.endMs ?: abEndMs
+        if (abEndMs <= abStartMs) {
+            abEndMs = abStartMs + 200L
+        }
     }
 
     private fun seekRelative(deltaMs: Int) {
@@ -1061,6 +1086,8 @@ class MainActivity : Activity() {
 
         btnCompare.isEnabled = learning
 
+        btnAb.isEnabled = !isBusy && hasPlayer && hasSubtitle()
+
         progressBar.visibility = if (isBusy) View.VISIBLE else View.GONE
     }
 
@@ -1083,6 +1110,7 @@ class MainActivity : Activity() {
         if (audioFile == null) {
             tvContent.setTextColor(getColor(R.color.text_secondary))
             tvContent.text = getString(R.string.status_ready)
+            abOverlay.setBlockRanges(emptyList())
             svContent.scrollTo(0, 0)
             return
         }
@@ -1090,6 +1118,7 @@ class MainActivity : Activity() {
         if (!hasSubtitle()) {
             tvContent.setTextColor(getColor(R.color.text_secondary))
             tvContent.text = getString(R.string.text_no_subtitle)
+            abOverlay.setBlockRanges(emptyList())
             svContent.scrollTo(0, 0)
             return
         }
@@ -1097,12 +1126,15 @@ class MainActivity : Activity() {
         if (activeTabs.isEmpty()) {
             tvContent.setTextColor(getColor(R.color.text_secondary))
             tvContent.text = getString(R.string.blind_mode)
+            abOverlay.setBlockRanges(emptyList())
             svContent.scrollTo(0, 0)
             return
         }
 
         tvContent.setTextColor(getColor(R.color.text_primary))
         tvContent.text = buildCaptionSpanned()
+        abOverlay.setBlockRanges(captionBlockRanges)
+        abOverlay.invalidate()
         tvContent.post { scrollToCurrentLine() }
     }
 
@@ -1112,6 +1144,7 @@ class MainActivity : Activity() {
         val highlightColor = getColor(R.color.text_primary)
         val highlightBackground = getColor(R.color.primary_soft)
         val index = currentParagraph
+        val ranges = ArrayList<IntRange>(materials.size)
 
         for (i in materials.indices) {
             val start = builder.length
@@ -1119,10 +1152,14 @@ class MainActivity : Activity() {
                 currentLineOffset = start
             }
             val block = buildMaterialBlock(materials[i], i)
-            if (block.isBlank()) continue
+            if (block.isBlank()) {
+                ranges.add(IntRange(start, start - 1))
+                continue
+            }
 
             builder.append(block)
             val end = builder.length
+            ranges.add(IntRange(start, end - 1))
             if (i == index) {
                 builder.setSpan(
                     ForegroundColorSpan(highlightColor),
@@ -1147,6 +1184,7 @@ class MainActivity : Activity() {
             }
             builder.append("\n\n")
         }
+        captionBlockRanges = ranges
         return builder
     }
 
