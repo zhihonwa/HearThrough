@@ -4,7 +4,7 @@
 
 所有音频和字幕都在设备本地处理，不会上传到服务器。
 
-当前版本：**v1.19**
+当前版本：**v1.20**
 
 ## 功能特性
 
@@ -69,7 +69,7 @@ app/build/outputs/apk/debug/app-debug.apk
 按项目约定复制到 `dist/`：
 
 ```bash
-cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.19-debug.apk"
+cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.20-debug.apk"
 ```
 
 版本号以 `app/build.gradle.kts` 中的 `versionName` 为准，同时保持 `app/src/main/res/values/strings.xml` 中的 `version_label` 和关于弹窗版本号一致。
@@ -81,8 +81,8 @@ cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.19-debug.apk"
 推送版本 tag 会自动触发构建：
 
 ```bash
-git tag v1.19
-git push origin v1.19
+git tag v1.20
+git push origin v1.20
 ```
 
 工作流会：

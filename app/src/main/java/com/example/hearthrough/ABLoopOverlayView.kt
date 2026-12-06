@@ -119,10 +119,11 @@ class ABLoopOverlayView @JvmOverloads constructor(
         if (range.isEmpty()) return null
         val offset = range.first.coerceIn(0, layout.text.length)
         val line = layout.getLineForOffset(offset)
-        // tv.top + lineTop 是 ScrollView 的内容坐标；overlay 与 ScrollView 的
-        // viewport 对齐，必须减去 scrollY 换算成屏幕坐标，否则字幕滚动后
-        // AB 线会画到屏幕外（表现为“点击 AB 后线不出现”）。
-        return tv.top + layout.getLineTop(line) - (sv?.scrollY ?: 0).toFloat()
+        // tv.top + totalPaddingTop + lineTop 是 ScrollView 的内容坐标（totalPaddingTop
+        // 为 1/3 定位预留的顶部留白）；overlay 与 ScrollView 的 viewport 对齐，
+        // 必须减去 scrollY 换算成屏幕坐标，否则字幕滚动后 AB 线会画到屏幕外。
+        return tv.top + tv.totalPaddingTop + layout.getLineTop(line) -
+            (sv?.scrollY ?: 0).toFloat()
     }
 
     private fun lineBottomFor(index: Int): Float? {
@@ -133,7 +134,8 @@ class ABLoopOverlayView @JvmOverloads constructor(
         if (range.isEmpty()) return null
         val offset = range.last.coerceIn(0, layout.text.length)
         val line = layout.getLineForOffset(offset)
-        return tv.top + layout.getLineBottom(line) - (sv?.scrollY ?: 0).toFloat()
+        return tv.top + tv.totalPaddingTop + layout.getLineBottom(line) -
+            (sv?.scrollY ?: 0).toFloat()
     }
 
     override fun onDraw(canvas: Canvas) {

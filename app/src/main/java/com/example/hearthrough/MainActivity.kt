@@ -162,6 +162,7 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         bindViews()
+        setupSubtitlePadding()
         setupListeners()
         restoreLastAudio()
         refreshUi()
@@ -193,6 +194,25 @@ class MainActivity : Activity() {
         abOverlay = findViewById(R.id.abOverlay)
         abOverlay.contentView = tvContent
         abOverlay.scrollView = svContent
+    }
+
+    /**
+     * 让字幕框顶部 1/3 处严格对应 00:00.000：第一段必须能滚到 1/3 位置。
+     * ScrollView 不允许负 scrollY，若文本直接顶到内容区顶部，第一段最多只能
+     * 停在视口顶部（旧缺陷：向上滑到头也无法把第一段带到 1/3 处）。
+     * 因此给 TextView 动态留白：顶部 1/3 视口高度（scrollY=0 时第一段恰在
+     * 1/3 处），底部 2/3 视口高度（末段同样能滚到 1/3 处）。
+     */
+    private fun setupSubtitlePadding() {
+        svContent.viewTreeObserver.addOnGlobalLayoutListener {
+            val viewport = svContent.height
+            if (viewport <= 0) return@addOnGlobalLayoutListener
+            val top = viewport / 3
+            val bottom = viewport * 2 / 3
+            if (tvContent.paddingTop != top || tvContent.paddingBottom != bottom) {
+                tvContent.setPadding(0, top, 0, bottom)
+            }
+        }
     }
 
     private fun setupListeners() {
@@ -1251,6 +1271,8 @@ class MainActivity : Activity() {
 
     private fun toggleTab(tab: MaterialTab) {
         if (audioFile == null || !hasSubtitle()) return
+        // 防御：对照视图依赖翻译字幕，未加载时不响应（按钮同时置灰）
+        if (tab == MaterialTab.COMPARE && !hasTranslationSubtitle()) return
         val selected = if (activeTabs.contains(tab)) {
             activeTabs.remove(tab)
             false
@@ -1271,6 +1293,10 @@ class MainActivity : Activity() {
 
     private fun hasSubtitle(): Boolean {
         return subtitleParagraphs.isNotEmpty()
+    }
+
+    private fun hasTranslationSubtitle(): Boolean {
+        return translationParagraphs.isNotEmpty()
     }
 
     private fun paragraphIndexAt(position: Long): Int {
@@ -1313,9 +1339,10 @@ class MainActivity : Activity() {
         btnForward.isEnabled = !isBusy && hasPlayer
         seekBar.isEnabled = !isBusy && hasPlayer
 
+        // 「原文」需要已加载原文字幕；「对照」需要原文与翻译字幕都已加载
         btnOriginal.isEnabled = learning
 
-        btnCompare.isEnabled = learning
+        btnCompare.isEnabled = learning && hasTranslationSubtitle()
 
         btnAb.isEnabled = !isBusy && hasPlayer && hasSubtitle()
 
@@ -1490,7 +1517,8 @@ class MainActivity : Activity() {
             val range = captionBlockRanges[index]
             val offset = range.first.coerceIn(0, layout.text.length)
             val line = layout.getLineForOffset(offset)
-            return tvContent.top + layout.getLineTop(line)
+            // totalPaddingTop 是 1/3 定位预留的顶部留白，内容坐标需计入
+            return tvContent.top + tvContent.totalPaddingTop + layout.getLineTop(line)
         }
 
         val lastIdx = subtitleParagraphs.lastIndex
@@ -1537,7 +1565,8 @@ class MainActivity : Activity() {
         val offset = currentLineOffset.coerceIn(0, tvContent.text.length)
         val line = layout.getLineForOffset(offset)
         val lineTop = layout.getLineTop(line)
-        val target = lineTop - (svContent.height / 3)
+        // totalPaddingTop 是为 1/3 定位预留的顶部留白，滚动目标必须把它计入
+        val target = tvContent.totalPaddingTop + lineTop - (svContent.height / 3)
         svContent.smoothScrollTo(0, target.coerceAtLeast(0))
     }
 

@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.hearthrough"
         minSdk = 24
         targetSdk = 34
-        versionCode = 18
-        versionName = "1.19"
+        versionCode = 19
+        versionName = "1.20"
     }
 
     buildTypes {
