@@ -40,7 +40,7 @@ class MainActivity : Activity() {
     private companion object {
         const val REQ_OPEN = 1001
         const val REQ_SUBTITLE = 1002
-
+        const val REQ_TREE = 1003
         const val REQ_TRANSLATION_SUBTITLE = 1004
         const val REQ_NOTIFICATION = 1005
         const val CACHE_DIR = "hearthrough"
@@ -56,7 +56,7 @@ class MainActivity : Activity() {
         const val KEY_TREE_URIS = "tree_uris"
         const val CACHE_SUBTITLE = "lesson_subtitle.lrc"
         const val CACHE_SUBTITLE_TRANSLATION = "lesson_subtitle_translation.lrc"
-        const val ORIGINAL_SUBTITLE_SUFFIX = ".lrc"
+
         const val TRANSLATION_SUBTITLE_SUFFIX = ".zh-CN.lrc"
     }
 
@@ -291,6 +291,19 @@ class MainActivity : Activity() {
                 loadTranslationSubtitleFromUri(uri)
             }
 
+            REQ_TREE -> {
+                if (resultCode != RESULT_OK) return
+                val treeUri = data?.data ?: return
+                if (persistTreePermission(treeUri)) {
+                    Toast.makeText(this, R.string.status_folder_authorized, Toast.LENGTH_SHORT)
+                        .show()
+                    retryAutoMatchSubtitle()
+                } else {
+                    Toast.makeText(this, R.string.status_folder_auth_failed, Toast.LENGTH_SHORT)
+                        .show()
+                }
+            }
+
         }
     }
 
@@ -362,7 +375,7 @@ class MainActivity : Activity() {
                 }
                 loadedName = queryName(uri)
                 loadedFile = target
-                val sibling = findSiblingSubtitle(uri, loadedName, ORIGINAL_SUBTITLE_SUFFIX)
+                val sibling = findSiblingSubtitle(uri, loadedName)
                 if (sibling != null) {
                     val raw = readSubtitleText(sibling.first)
                     if (SubtitleParser.parse(raw).isNotEmpty()) {
@@ -403,9 +416,9 @@ class MainActivity : Activity() {
                     translationUri = foundTranslationUri
                 )
                 // 选择音频后自动加载同目录同名的 .lrc 原文字幕；
-                // 未匹配到时不再弹出文件选择对话框，用户可通过「原文」按钮手动选择。
+                // 未匹配到时交由 onSubtitleAutoMatchFailed 处理（必要时引导一次目录授权）。
                 if (foundRaw == null) {
-                    showMissingSubtitleDialog()
+                    onSubtitleAutoMatchFailed(uri)
                 }
             }
         }.start()
@@ -494,20 +507,31 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * 在音频同目录下查找同名字幕。
+     *
+     * “同名”指扩展名之前的主名与音频一致：
+     * - suffix 为空（原文字幕）时，优先匹配 base + ".lrc"，
+     *   其次匹配 base + ".<语言>.lrc"（如 uf261126.en.lrc），两者均视为同名字幕；
+     * - suffix 非空（翻译字幕）时，精确匹配 base + suffix（如 base + ".zh-CN.lrc"）。
+     *
+     * 注意：SAF 单文件授权无法列出同目录文件，必须依赖已保存的目录（tree）授权；
+     * 无授权时本方法会失败并返回 null，由调用方引导授权后重试。
+     */
     private fun findSiblingSubtitle(
         uri: Uri,
         audioName: String,
-        suffix: String
+        suffix: String? = null
     ): Pair<Uri, String>? {
         val base = baseName(audioName)
         if (base.isBlank()) return null
-        val targetName = base + suffix
         try {
             if (uri.scheme == "file") {
                 val file = uri.path?.let { File(it) } ?: return null
-                val sibling = file.parentFile?.listFiles()?.firstOrNull {
-                    it.isFile && it.name.equals(targetName, ignoreCase = true)
-                } ?: return null
+                val parent = file.parentFile ?: return null
+                val names = parent.listFiles()?.map { it.name } ?: return null
+                val match = SubtitleParser.pickSubtitleName(names, base, suffix) ?: return null
+                val sibling = File(parent, match)
                 return Uri.fromFile(sibling) to sibling.name
             }
 
@@ -525,31 +549,32 @@ class MainActivity : Activity() {
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME
             )
-            var foundId: String? = null
-            var foundName: String? = null
+            val children = mutableListOf<Pair<String, String>>()
             contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
                 while (cursor.moveToNext()) {
                     val id = cursor.getString(0) ?: continue
                     val name = cursor.getString(1) ?: continue
-                    if (name.equals(targetName, ignoreCase = true)) {
-                        foundId = id
-                        foundName = name
-                        break
-                    }
+                    children.add(id to name)
                 }
             }
-            val id = foundId ?: return null
-            val name = foundName ?: return null
+            if (children.isEmpty()) return null
+            val matchName = SubtitleParser.pickSubtitleName(children.map { it.second }, base, suffix)
+                ?: return null
+            val matchId = children.firstOrNull {
+                it.second.equals(matchName, ignoreCase = true)
+            }?.first ?: return null
             return if (tree != null) {
-                DocumentsContract.buildDocumentUriUsingTree(tree, id) to name
+                DocumentsContract.buildDocumentUriUsingTree(tree, matchId) to matchName
             } else {
-                DocumentsContract.buildDocumentUri(authority, id) to name
+                DocumentsContract.buildDocumentUri(authority, matchId) to matchName
             }
         } catch (_: Exception) {
             return null
         }
     }
 
+
+    /** 查找已授权目录中包含指定 documentId 的 tree uri。 */
     private fun findAuthorizedTree(documentId: String): Uri? {
         val stored = prefs.getStringSet(KEY_TREE_URIS, emptySet()) ?: return null
         for (entry in stored) {
@@ -870,6 +895,138 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * 自动匹配同名字幕失败后的处理。
+     *
+     * Android 的 SAF 单文件授权只授予所选音频本身，不允许列出同目录的其它文件，
+     * 因此未授权目录时无法自动加载同名字幕：
+     * - 已有目录授权（或本地路径）仍找不到，说明目录里确实没有 .lrc，仅提示；
+     * - 尚无目录授权时，引导用户一次性授权音频所在文件夹，授权后自动重试匹配；
+     *   授权持久保存，之后选择音频会直接自动加载同名字幕，不再弹任何对话框。
+     */
+    private fun onSubtitleAutoMatchFailed(uri: Uri) {
+        if (uri.scheme == "file") {
+            showMissingSubtitleDialog()
+            return
+        }
+        val hasTreeGrant = try {
+            val parentId = DocumentsContract.getDocumentId(uri).substringBeforeLast('/')
+            parentId.isNotEmpty() && findAuthorizedTree(parentId) != null
+        } catch (_: Exception) {
+            false
+        }
+        if (hasTreeGrant) {
+            showMissingSubtitleDialog()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.folder_access_title)
+            .setMessage(R.string.folder_access_message)
+            .setPositiveButton(R.string.folder_access_grant) { _, _ -> requestFolderAccess() }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** 请求音频所在文件夹的访问授权（SAF 目录授权，仅需一次）。 */
+    private fun requestFolderAccess() {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                )
+            }
+            startActivityForResult(intent, REQ_TREE)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** 持久化目录授权并保存 tree uri，供后续自动匹配同名字幕使用。 */
+    private fun persistTreePermission(uri: Uri): Boolean {
+        return try {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            val stored = prefs.getStringSet(KEY_TREE_URIS, emptySet())
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            stored.add(uri.toString())
+            prefs.edit().putStringSet(KEY_TREE_URIS, stored).apply()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** 目录授权成功后，自动重试同名字幕匹配（含翻译字幕）。 */
+    private fun retryAutoMatchSubtitle() {
+        val audio = audioUri ?: return
+        if (audio.scheme == "file") return
+        setBusy(true)
+        Thread {
+            var subtitleRaw: String? = null
+            var subtitleName: String? = null
+            var subtitleUri: Uri? = null
+            var translationRaw: String? = null
+            var translationName: String? = null
+            var translationUri: Uri? = null
+            try {
+                val sibling = findSiblingSubtitle(audio, sourceName)
+                if (sibling != null) {
+                    val raw = readSubtitleText(sibling.first)
+                    if (SubtitleParser.parse(raw).isNotEmpty()) {
+                        subtitleRaw = raw
+                        subtitleName = sibling.second
+                        subtitleUri = sibling.first
+                    }
+                }
+                val translationSibling =
+                    findSiblingSubtitle(audio, sourceName, TRANSLATION_SUBTITLE_SUFFIX)
+                if (translationSibling != null) {
+                    val raw = readSubtitleText(translationSibling.first)
+                    if (SubtitleParser.parse(raw).isNotEmpty()) {
+                        translationRaw = raw
+                        translationName = translationSibling.second
+                        translationUri = translationSibling.first
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
+            runOnUiThread {
+                setBusy(false)
+                var loaded = false
+                val raw = subtitleRaw
+                val name = subtitleName
+                if (raw != null && name != null) {
+                    loaded = applySubtitleInternal(raw, name, persist = true, uri = subtitleUri)
+                }
+                val translationText = translationRaw
+                val translationLabel = translationName
+                if (translationText != null && translationLabel != null) {
+                    applyTranslationSubtitleInternal(
+                        translationText,
+                        translationLabel,
+                        persist = true,
+                        uri = translationUri
+                    )
+                }
+                if (loaded) {
+                    refreshUi()
+                    updateTime()
+                    Toast.makeText(
+                        this,
+                        getString(R.string.status_subtitle_loaded, name, subtitleParagraphs.size),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    showMissingSubtitleDialog()
+                }
+            }
+        }.start()
+    }
+
     private fun showMissingSubtitleDialog() {
         AlertDialog.Builder(this)
             .setTitle(R.string.subtitle_missing_title)
@@ -1166,7 +1323,13 @@ class MainActivity : Activity() {
         tvContent.text = buildCaptionSpanned()
         abOverlay.setBlockRanges(captionBlockRanges)
         abOverlay.invalidate()
-        tvContent.post { scrollToCurrentLine() }
+        // 字幕文本更新后，TextView 的 layout 要到下一帧布局阶段才会重建；
+        // 若在布局完成前绘制 AB 线，lineTopFor 会拿到旧 layout 而画不出线。
+        // 因此在布局完成后再重绘一次 overlay，确保 A/B 线可靠出现。
+        tvContent.post {
+            scrollToCurrentLine()
+            abOverlay.invalidate()
+        }
     }
 
     private fun buildCaptionSpanned(): SpannableStringBuilder {

@@ -4,7 +4,7 @@
 
 所有音频和字幕都在设备本地处理，不会上传到服务器。
 
-当前版本：**v1.17**
+当前版本：**v1.18**
 
 ## 功能特性
 
@@ -14,7 +14,7 @@
 - **卡拉 OK 字幕**：字幕框置顶显示全部字幕，随播放按句向上滚动，并高亮当前播放的句子。
 - **AB 循环**：拖动字幕上的 A（绿）/ B（红）标记选定区间，点击播放即可在该区间内反复循环精听。
 - **后台播放**：切换到其他应用后仍可继续播放，并显示播放通知。
-- **自动查找字幕**：选择音频后，自动加载同目录下同名 `.lrc` 字幕，无需弹出文件选择框。
+- **自动查找字幕**：选择音频后，自动加载同目录下同名 `.lrc` 字幕（`lesson.lrc`、`lesson.en.lrc` 均算同名），无需弹出文件选择框；首次使用需一次性授权音频所在文件夹（Android 平台限制：单文件授权无法读取同目录文件）。
 - **字幕选择过滤**：手动选择字幕时仅列出 `.lrc` 文件，其它文件不可选。
 - **最近文件恢复**：重新打开应用时自动恢复上次选择的音频和字幕。
 
@@ -69,7 +69,7 @@ app/build/outputs/apk/debug/app-debug.apk
 按项目约定复制到 `dist/`：
 
 ```bash
-cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.17-debug.apk"
+cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.18-debug.apk"
 ```
 
 版本号以 `app/build.gradle.kts` 中的 `versionName` 为准，同时保持 `app/src/main/res/values/strings.xml` 中的 `version_label` 和关于弹窗版本号一致。
@@ -81,8 +81,8 @@ cp app/build/outputs/apk/debug/app-debug.apk "dist/听透-v1.17-debug.apk"
 推送版本 tag 会自动触发构建：
 
 ```bash
-git tag v1.17
-git push origin v1.17
+git tag v1.18
+git push origin v1.18
 ```
 
 工作流会：

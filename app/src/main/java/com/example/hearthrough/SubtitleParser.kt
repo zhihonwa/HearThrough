@@ -69,6 +69,27 @@ object SubtitleParser {
         return result
     }
 
+    /**
+     * 从同目录文件名列表中挑选同名字幕。
+     *
+     * “同名”指扩展名之前的主名与音频一致：
+     * - suffix 为空（原文字幕）时，优先匹配 base + ".lrc"，
+     *   其次匹配 base + ".<语言>.lrc"（如 uf261126.en.lrc），两者均视为同名字幕；
+     * - suffix 非空（翻译字幕）时，精确匹配 base + suffix（如 base + ".zh-CN.lrc"）。
+     */
+    fun pickSubtitleName(names: List<String>, base: String, suffix: String? = null): String? {
+        if (suffix != null) {
+            return names.firstOrNull { it.equals(base + suffix, ignoreCase = true) }
+        }
+        val exact = names.firstOrNull { it.equals(base + ".lrc", ignoreCase = true) }
+        if (exact != null) return exact
+        return names.firstOrNull {
+            it.endsWith(".lrc", ignoreCase = true) &&
+                it.startsWith(base + ".", ignoreCase = true) &&
+                it.length >= base.length + 6 // 至少形如 base + ".x.lrc"
+        }
+    }
+
     private fun toMillis(values: List<String>): Long {
         val minutes = values.getOrNull(1)?.toLongOrNull() ?: 0L
         val seconds = values.getOrNull(2)?.toLongOrNull() ?: 0L
