@@ -24,6 +24,11 @@
     <string name="back_5">« 5 秒</string>
     <string name="forward_5">5 秒 »</string>
     <string name="ab_loop">AB</string>
+    <string name="prev_audio">« 上一音频</string>
+    <string name="next_audio">下一音频 »</string>
+    <string name="speed_label">倍速 %1$s</string>
+    <string name="status_speed_changed">播放速度：%1$s</string>
+    <string name="status_audio_nav_failed">无法读取同目录音频，请检查文件或文件夹授权</string>
     <string name="status_ab_on">AB 循环已开启，点击播放从 A 点循环到 B 点</string>
     <string name="status_ab_off">已退出 AB 循环</string>
     <string name="loop_checked">✓循环</string>
@@ -80,10 +85,10 @@
     <string name="status_loop_on">已开启本段循环</string>
     <string name="status_loop_off">已关闭本段循环</string>
     <string name="status_seek_paragraph">已切换到第 %1$d 段</string>
-    <string name="version_label">v1.20</string>
+    <string name="version_label">v1.25</string>
     <string name="version_content_description">关于 听透/HearThrough</string>
     <string name="about_title">关于 听透/HearThrough</string>
-    <string name="about_message">听透/HearThrough 是一款专注外语精听的本地应用。导入 MP3 与 LRC 字幕即可开始练习：盲听时只播放音频；点选「原文 / 对照」后，字幕会随播放进度滚动并高亮当前句，像卡拉 OK 歌词一样跟读。整篇默认持续循环播放，直到你主动暂停。需要精听某段时，可开启「AB」循环：拖动 A/B 标记选定区间后，点击播放即可在该区间内反复循环。\n\n所有练习都在设备本地完成，不会上传音频。\n\n小提示：当前版本仅支持 MP3 音频与 LRC 字幕文件。\n\n版本 v1.20\n作者：zhihonwa</string>
+    <string name="about_message">听透/HearThrough 是一款专注外语精听的本地应用。导入 MP3 与 LRC 字幕即可开始练习：盲听时只播放音频；点选「原文 / 对照」后，字幕会随播放进度滚动并高亮当前句，像卡拉 OK 歌词一样跟读。整篇默认持续循环播放，直到你主动暂停。需要精听某段时，可开启「AB」循环：拖动 A/B 标记选定区间后，点击播放即可在该区间内反复循环。播放速度可在 0.25×–2.0× 间以 0.25× 步进调节；也可在同目录内一键切换上一个 / 下一个音频。\n\n所有练习都在设备本地完成，不会上传音频。\n\n小提示：当前版本仅支持 MP3 音频与 LRC 字幕文件。\n\n版本 v1.25\n作者：zhihonwa</string>
     <string name="about_ok">知道了</string>
     <string name="edit_title">编辑第 %1$d 段字幕</string>
     <string name="edit_start_time">起始</string>

@@ -323,6 +323,44 @@
             android:orientation="horizontal">
 
             <Button
+                android:id="@+id/btnPrevAudio"
+                style="@style/Widget.Hear.Button.Secondary"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="@string/prev_audio"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnSpeed"
+                style="@style/Widget.Hear.Button.Secondary"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1.1"
+                android:text="@string/speed_label"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnNextAudio"
+                style="@style/Widget.Hear.Button.Secondary"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:text="@string/next_audio"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="5dp"
+            android:orientation="horizontal">
+
+            <Button
                 android:id="@+id/btnPlay"
                 style="@style/Widget.Hear.Button.Primary"
                 android:layout_width="0dp"

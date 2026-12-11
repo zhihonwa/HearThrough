@@ -11,8 +11,12 @@ android {
         applicationId = "com.example.hearthrough"
         minSdk = 24
         targetSdk = 34
-        versionCode = 19
-        versionName = "1.20"
+        versionCode = 25
+        versionName = "1.25"
+    }
+
+    dependencies {
+        testImplementation("junit:junit:4.13.2")
     }
 
     buildTypes {

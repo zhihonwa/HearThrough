@@ -8,6 +8,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -37,6 +38,7 @@ import java.nio.charset.Charset
 import java.util.Locale
 import kotlin.math.abs
 
+
 class MainActivity : Activity() {
 
     private companion object {
@@ -63,6 +65,7 @@ class MainActivity : Activity() {
         // 滑动字幕联动进度：拖动中的节流 seek 间隔；松手后等待惯性滚动结束的时间
         const val SUBTITLE_SCROLL_SEEK_INTERVAL_MS = 150L
         const val SUBTITLE_SCROLL_SETTLE_MS = 350L
+
     }
 
     private enum class MaterialTab {
@@ -124,6 +127,13 @@ class MainActivity : Activity() {
     private var abStartParagraph = 0
     private var abEndParagraph = 0
 
+    private lateinit var btnPrevAudio: Button
+    private lateinit var btnNextAudio: Button
+    private lateinit var btnSpeed: Button
+
+    /** 当前播放倍速，0.25×–2.0×；切换音频与界面重建后重新应用到播放器。 */
+    private var playbackSpeed = 1.0
+
     // 滑动字幕联动进度：用户正在拖动字幕；拖动中抑制自动回位滚动并节流 seek
     private var userScrollingSubtitle = false
     private var lastScrollSeekAt = 0L
@@ -161,6 +171,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        playbackSpeed = loadPersistedSpeed()
         bindViews()
         setupSubtitlePadding()
         setupListeners()
@@ -194,6 +205,9 @@ class MainActivity : Activity() {
         abOverlay = findViewById(R.id.abOverlay)
         abOverlay.contentView = tvContent
         abOverlay.scrollView = svContent
+        btnPrevAudio = findViewById(R.id.btnPrevAudio)
+        btnNextAudio = findViewById(R.id.btnNextAudio)
+        btnSpeed = findViewById(R.id.btnSpeed)
     }
 
     /**
@@ -223,6 +237,9 @@ class MainActivity : Activity() {
         btnBack.setOnClickListener { seekRelative(-5000) }
         btnForward.setOnClickListener { seekRelative(5000) }
         btnAb.setOnClickListener { toggleAbLoop() }
+        btnPrevAudio.setOnClickListener { navigateSiblingAudio(-1) }
+        btnNextAudio.setOnClickListener { navigateSiblingAudio(1) }
+        btnSpeed.setOnClickListener { cycleSpeed() }
         abOverlay.onRangeAdjusted = { a, b -> onAbRangeAdjusted(a, b) }
         // 滑动字幕 = 拖动进度条：拖动中按滚动位置节流 seek；
         // 程序自身的定位滚动（userScrollingSubtitle=false）不会触发 seek。
@@ -411,7 +428,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun loadFromUri(uri: Uri) {
+    private fun loadFromUri(
+        uri: Uri,
+        autoPlay: Boolean = false,
+        onError: (() -> Unit)? = null
+    ) {
         setBusy(true)
         Thread {
             var error: String? = null
@@ -464,6 +485,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 setBusy(false)
                 if (error != null) {
+                    onError?.invoke()
                     return@runOnUiThread
                 }
                 applyLesson(
@@ -482,6 +504,10 @@ class MainActivity : Activity() {
                 // 未匹配到时交由 onSubtitleAutoMatchFailed 处理（必要时引导一次目录授权）。
                 if (foundRaw == null) {
                     onSubtitleAutoMatchFailed(uri)
+                }
+                // 同目录导航切换：保持切换前的播放状态（原来在播则继续播放新音频）
+                if (autoPlay && player?.isPlaying != true) {
+                    togglePlay()
                 }
             }
         }.start()
@@ -727,6 +753,8 @@ class MainActivity : Activity() {
             refreshUi()
             return
         }
+        // 切换音频后 AB 循环属于旧音频，一并复位（按钮选中态与覆盖层清理）
+        resetAbLoop()
 
         audioFile = file
         audioUri = uri
@@ -1123,6 +1151,12 @@ class MainActivity : Activity() {
                     activePlayer.start()
                 }
             }
+            // 倍速在 prepare 之后、start 之前应用；暂停/恢复/seek 均沿用同一参数
+            try {
+                newPlayer.playbackParams =
+                    PlaybackParams().setSpeed(playbackSpeed.toFloat())
+            } catch (_: Exception) {
+            }
             player = newPlayer
             durationMs = newPlayer.duration.toLong().coerceAtLeast(0L)
             if (durationMs <= 0L) {
@@ -1153,6 +1187,150 @@ class MainActivity : Activity() {
             }
             oldPlayer.release()
         }
+    }
+
+    /** 读取持久化的倍速；越界或缺失时回落到默认 1.0×。 */
+    private fun loadPersistedSpeed(): Double {
+        val saved = prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f).toDouble()
+        return if (saved in MIN_PLAYBACK_SPEED..MAX_PLAYBACK_SPEED) saved else 1.0
+    }
+
+    /** 把当前倍速应用到播放器并刷新按钮标签。 */
+    private fun applyPlaybackSpeed() {
+        val activePlayer = player ?: return
+        try {
+            activePlayer.playbackParams =
+                PlaybackParams().setSpeed(playbackSpeed.toFloat())
+        } catch (_: Exception) {
+        }
+        updateSpeedLabel()
+    }
+
+    /** 点击倍速按钮：按 0.25× 步进循环递增，持久化并实时生效。 */
+    private fun cycleSpeed() {
+        if (isBusy) return
+        playbackSpeed = nextSpeedValue(playbackSpeed)
+        prefs.edit().putFloat(KEY_PLAYBACK_SPEED, playbackSpeed.toFloat()).apply()
+        applyPlaybackSpeed()
+        Toast.makeText(
+            this,
+            getString(R.string.status_speed_changed, formatSpeedLabel(playbackSpeed)),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun updateSpeedLabel() {
+        btnSpeed.text = getString(R.string.speed_label, formatSpeedLabel(playbackSpeed))
+    }
+
+    /** 切换音频后 AB 循环属于旧音频，需复位（按钮选中态与覆盖层一并清理）。 */
+    private fun resetAbLoop() {
+        abLoopEnabled = false
+        abOverlay.active = false
+        abOverlay.aIndex = -1
+        abOverlay.bIndex = -1
+        abOverlay.aTimeMs = -1L
+        abOverlay.bTimeMs = -1L
+        abOverlay.invalidate()
+        btnAb.isSelected = false
+    }
+
+    /**
+     * 同目录导航按钮的可用性：
+     * - 当前音频无法枚举同目录（未授权目录 / 权限不足 / 文件被删）→ 两个按钮均禁用；
+     * - 只有一个可播放文件 / 已在首个或最后一个 → 对应方向禁用。
+     */
+    private fun updateNavButtons() {
+        val entries = if (!isBusy && audioUri != null) listSiblingAudio() else null
+        val names = entries?.map { it.second }
+        val index = names?.let { indexOfAudio(it, sourceName) }
+        btnPrevAudio.isEnabled = !isBusy && index != null && index > 0
+        btnNextAudio.isEnabled = !isBusy && index != null && index < (names?.size ?: 0) - 1
+    }
+
+    /**
+     * 列出当前音频所在目录内应用支持的音频文件（仅 MP3），
+     * 按名称不区分大小写排序。不跨目录；无法枚举（未授权目录 / 权限不足 /
+     * 文件不存在）时返回 null，由调用方禁用导航或提示。
+     */
+    private fun listSiblingAudio(): List<Pair<Uri, String>>? {
+        val uri = audioUri ?: return null
+        return try {
+            if (uri.scheme == "file") {
+                val file = uri.path?.let { File(it) } ?: return null
+                val parent = file.parentFile ?: return null
+                parent.listFiles()
+                    ?.filter { isSupportedAudioName(it.name) }
+                    ?.map { Uri.fromFile(it) to it.name }
+                    ?.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.second })
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: return null
+            } else {
+                val authority = uri.authority ?: return null
+                val documentId = DocumentsContract.getDocumentId(uri)
+                val parentId = documentId.substringBeforeLast('/')
+                if (parentId.isEmpty()) return null
+                val tree = findAuthorizedTree(parentId)
+                val childrenUri = if (tree != null) {
+                    DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
+                } else {
+                    DocumentsContract.buildChildDocumentsUri(authority, parentId)
+                }
+                val projection = arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                )
+                val entries = mutableListOf<Pair<Uri, String>>()
+                contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getString(0) ?: continue
+                        val name = cursor.getString(1) ?: continue
+                        if (!isSupportedAudioName(name)) continue
+                        val childUri = if (tree != null) {
+                            DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                        } else {
+                            DocumentsContract.buildDocumentUri(authority, id)
+                        }
+                        entries.add(childUri to name)
+                    }
+                }
+                if (entries.isEmpty()) return null
+                entries.sortWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.second })
+                entries
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 在当前音频所在目录内切换音频（不跨目录）。
+     * delta=-1 上一个，+1 下一个；保持切换前的播放状态。
+     * 枚举失败 / 定位不到当前音频 / 目标文件无法读取时提示并保持当前状态。
+     */
+    private fun navigateSiblingAudio(delta: Int) {
+        if (isBusy || audioUri == null) return
+        val entries = listSiblingAudio()
+            ?: run {
+                Toast.makeText(this, R.string.status_audio_nav_failed, Toast.LENGTH_SHORT).show()
+                return
+            }
+        val index = indexOfAudio(entries.map { it.second }, sourceName)
+        if (index < 0) {
+            Toast.makeText(this, R.string.status_audio_nav_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val targetIndex = index + delta
+        if (targetIndex !in entries.indices) return
+        val wasPlaying = player?.isPlaying == true
+        val (targetUri, _) = entries[targetIndex]
+        loadFromUri(
+            targetUri,
+            autoPlay = wasPlaying,
+            onError = {
+                Toast.makeText(this, R.string.status_audio_nav_failed, Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 
     private fun startTicker() {
@@ -1320,6 +1498,7 @@ class MainActivity : Activity() {
 
     private fun refreshUi() {
         updateControls()
+        updateSpeedLabel()
         updateTabs()
         updateSourceCardVisibility()
         renderContent()
@@ -1345,6 +1524,9 @@ class MainActivity : Activity() {
         btnCompare.isEnabled = learning && hasTranslationSubtitle()
 
         btnAb.isEnabled = !isBusy && hasPlayer && hasSubtitle()
+
+        btnSpeed.isEnabled = !isBusy && hasPlayer
+        updateNavButtons()
 
         progressBar.visibility = if (isBusy) View.VISIBLE else View.GONE
     }
