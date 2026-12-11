@@ -1157,15 +1157,16 @@ class MainActivity : Activity() {
                     activePlayer.seekTo(0)
                     activePlayer.start()
                 }
-                // 完成回调里重新 start 后，按钮文本也要与实际状态对齐
-                btnPlay.post { syncPlayButton() }
+                // 完成回调里重新 start 后，倍速与按钮文本都要与实际状态对齐
+                btnPlay.post {
+                    applyPlaybackSpeed()
+                    syncPlayButton()
+                }
             }
-            // 倍速在 prepare 之后、start 之前应用；暂停/恢复/seek 均沿用同一参数
-            try {
-                newPlayer.playbackParams =
-                    PlaybackParams().setSpeed(playbackSpeed.toFloat())
-            } catch (_: Exception) {
-            }
+            // 注意：绝不能在此处调用 setPlaybackParams。MediaPlayer 在暂停/未播放
+            // 状态下设置 playbackParams 会被平台隐式 start，导致选定/切换/重开时
+            // 自动播放。倍速统一延迟到用户点击「播放」、player.start() 之后应用
+            // （见 togglePlay / applyPlaybackSpeed），载入后始终保持暂停态。
             player = newPlayer
             durationMs = newPlayer.duration.toLong().coerceAtLeast(0L)
             if (durationMs <= 0L) {
@@ -1229,9 +1230,22 @@ class MainActivity : Activity() {
         ).show()
     }
 
-    /** 把当前倍速应用到播放器并刷新 + / - 之间的速度显示。 */
-    private fun applyPlaybackSpeed() {
-        val activePlayer = player ?: return
+    /**
+     * 应用当前倍速。
+     * MediaPlayer.setPlaybackParams 在非播放态会隐式 start，因此默认只在播放中才下发；
+     * 暂停态仅刷新 + / - 之间的速度显示，等下次 start 后再应用，避免任何自动播放。
+     * force=true 用于刚调用 start() 之后，此时必须把倍速补应用上去。
+     */
+    private fun applyPlaybackSpeed(force: Boolean = false) {
+        val activePlayer = player
+        if (activePlayer == null) {
+            updateSpeedDisplay()
+            return
+        }
+        if (!force && !activePlayer.isPlaying) {
+            updateSpeedDisplay()
+            return
+        }
         try {
             activePlayer.playbackParams =
                 PlaybackParams().setSpeed(playbackSpeed.toFloat())
@@ -1397,6 +1411,8 @@ class MainActivity : Activity() {
                 activePlayer.seekTo(0)
             }
             activePlayer.start()
+            // start 之后补应用倍速（载入时未下发，避免隐式自动播放）
+            applyPlaybackSpeed(force = true)
             startPlaybackService()
         }
         syncPlayButton()
