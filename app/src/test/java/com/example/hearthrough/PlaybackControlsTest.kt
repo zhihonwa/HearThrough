@@ -27,6 +27,33 @@ class PlaybackControlsTest {
     }
 
     @Test
+    fun speedDecreasesThroughAllEightStepsAndClampsAtMinimum() {
+        var speed = MAX_PLAYBACK_SPEED
+        val expected = listOf(2.0, 1.75, 1.5, 1.25, 1.0, 0.75, 0.5, 0.25)
+        for (expectedValue in expected) {
+            assertEquals(expectedValue.toDouble(), speed, 0.0)
+            speed = prevSpeedValue(speed)
+        }
+        // 连续点 - 到最小值后保持 0.25×，不越界；可回到 1.0× 原速
+        assertEquals(0.25, prevSpeedValue(0.25), 0.0)
+        assertEquals(0.5, nextSpeedValue(0.25), 0.0)
+        assertEquals(0.75, nextSpeedValue(0.5), 0.0)
+        assertEquals(1.0, nextSpeedValue(0.75), 0.0)
+    }
+
+    @Test
+    fun speedDisplayLabelsArePlainNumbers() {
+        assertEquals("0.25", formatSpeedDisplay(0.25))
+        assertEquals("0.5", formatSpeedDisplay(0.5))
+        assertEquals("0.75", formatSpeedDisplay(0.75))
+        assertEquals("1.0", formatSpeedDisplay(1.0))
+        assertEquals("1.25", formatSpeedDisplay(1.25))
+        assertEquals("1.5", formatSpeedDisplay(1.5))
+        assertEquals("1.75", formatSpeedDisplay(1.75))
+        assertEquals("2.0", formatSpeedDisplay(2.0))
+    }
+
+    @Test
     fun speedLabelsKeepNecessaryDecimals() {
         assertEquals("0.25×", formatSpeedLabel(0.25))
         assertEquals("0.5×", formatSpeedLabel(0.5))

@@ -129,7 +129,9 @@ class MainActivity : Activity() {
 
     private lateinit var btnPrevAudio: Button
     private lateinit var btnNextAudio: Button
-    private lateinit var btnSpeed: Button
+    private lateinit var btnSpeedPlus: Button
+    private lateinit var btnSpeedMinus: Button
+    private lateinit var tvSpeed: TextView
 
     /** 当前播放倍速，0.25×–2.0×；切换音频与界面重建后重新应用到播放器。 */
     private var playbackSpeed = 1.0
@@ -207,7 +209,9 @@ class MainActivity : Activity() {
         abOverlay.scrollView = svContent
         btnPrevAudio = findViewById(R.id.btnPrevAudio)
         btnNextAudio = findViewById(R.id.btnNextAudio)
-        btnSpeed = findViewById(R.id.btnSpeed)
+        btnSpeedPlus = findViewById(R.id.btnSpeedPlus)
+        btnSpeedMinus = findViewById(R.id.btnSpeedMinus)
+        tvSpeed = findViewById(R.id.tvSpeed)
     }
 
     /**
@@ -239,7 +243,8 @@ class MainActivity : Activity() {
         btnAb.setOnClickListener { toggleAbLoop() }
         btnPrevAudio.setOnClickListener { navigateSiblingAudio(-1) }
         btnNextAudio.setOnClickListener { navigateSiblingAudio(1) }
-        btnSpeed.setOnClickListener { cycleSpeed() }
+        btnSpeedPlus.setOnClickListener { increaseSpeed() }
+        btnSpeedMinus.setOnClickListener { decreaseSpeed() }
         abOverlay.onRangeAdjusted = { a, b -> onAbRangeAdjusted(a, b) }
         // 滑动字幕 = 拖动进度条：拖动中按滚动位置节流 seek；
         // 程序自身的定位滚动（userScrollingSubtitle=false）不会触发 seek。
@@ -430,7 +435,7 @@ class MainActivity : Activity() {
 
     private fun loadFromUri(
         uri: Uri,
-        autoPlay: Boolean = false,
+
         onError: (() -> Unit)? = null
     ) {
         setBusy(true)
@@ -505,10 +510,9 @@ class MainActivity : Activity() {
                 if (foundRaw == null) {
                     onSubtitleAutoMatchFailed(uri)
                 }
-                // 同目录导航切换：保持切换前的播放状态（原来在播则继续播放新音频）
-                if (autoPlay && player?.isPlaying != true) {
-                    togglePlay()
-                }
+                // 载入新音频后一律处于暂停态：无论来源（选择文件 / 同目录导航），
+                // 都不自动播放，必须由用户点击「播放」才开始。
+                syncPlayButton()
             }
         }.start()
     }
@@ -1150,6 +1154,8 @@ class MainActivity : Activity() {
                     activePlayer.seekTo(0)
                     activePlayer.start()
                 }
+                // 完成回调里重新 start 后，按钮文本也要与实际状态对齐
+                btnPlay.post { syncPlayButton() }
             }
             // 倍速在 prepare 之后、start 之前应用；暂停/恢复/seek 均沿用同一参数
             try {
@@ -1164,7 +1170,8 @@ class MainActivity : Activity() {
             }
             seekBar.max = durationMs.coerceAtLeast(1L).toInt()
             seekBar.progress = 0
-            btnPlay.text = getString(R.string.play)
+            // 载入后处于暂停态：按钮文本由实际播放状态决定，不自动播放
+            syncPlayButton()
             updateTime()
             startTicker()
             true
@@ -1195,21 +1202,21 @@ class MainActivity : Activity() {
         return if (saved in MIN_PLAYBACK_SPEED..MAX_PLAYBACK_SPEED) saved else 1.0
     }
 
-    /** 把当前倍速应用到播放器并刷新按钮标签。 */
-    private fun applyPlaybackSpeed() {
-        val activePlayer = player ?: return
-        try {
-            activePlayer.playbackParams =
-                PlaybackParams().setSpeed(playbackSpeed.toFloat())
-        } catch (_: Exception) {
-        }
-        updateSpeedLabel()
-    }
-
-    /** 点击倍速按钮：按 0.25× 步进循环递增，持久化并实时生效。 */
-    private fun cycleSpeed() {
+    /** 倍速 +：0.25× 步进递增，持久化并实时生效。 */
+    private fun increaseSpeed() {
         if (isBusy) return
         playbackSpeed = nextSpeedValue(playbackSpeed)
+        persistSpeed()
+    }
+
+    /** 倍速 -：0.25× 步进递减，持久化并实时生效。 */
+    private fun decreaseSpeed() {
+        if (isBusy) return
+        playbackSpeed = prevSpeedValue(playbackSpeed)
+        persistSpeed()
+    }
+
+    private fun persistSpeed() {
         prefs.edit().putFloat(KEY_PLAYBACK_SPEED, playbackSpeed.toFloat()).apply()
         applyPlaybackSpeed()
         Toast.makeText(
@@ -1219,8 +1226,25 @@ class MainActivity : Activity() {
         ).show()
     }
 
-    private fun updateSpeedLabel() {
-        btnSpeed.text = getString(R.string.speed_label, formatSpeedLabel(playbackSpeed))
+    /** 把当前倍速应用到播放器并刷新 + / - 之间的速度显示。 */
+    private fun applyPlaybackSpeed() {
+        val activePlayer = player ?: return
+        try {
+            activePlayer.playbackParams =
+                PlaybackParams().setSpeed(playbackSpeed.toFloat())
+        } catch (_: Exception) {
+        }
+        updateSpeedDisplay()
+    }
+
+    private fun updateSpeedDisplay() {
+        tvSpeed.text = formatSpeedDisplay(playbackSpeed)
+    }
+
+    /** 播放按钮文本始终与实际播放状态一致（防任何路径下显示漂移）。 */
+    private fun syncPlayButton() {
+        val playing = player?.isPlaying == true
+        btnPlay.text = getString(if (playing) R.string.pause else R.string.play)
     }
 
     /** 切换音频后 AB 循环属于旧音频，需复位（按钮选中态与覆盖层一并清理）。 */
@@ -1322,11 +1346,10 @@ class MainActivity : Activity() {
         }
         val targetIndex = index + delta
         if (targetIndex !in entries.indices) return
-        val wasPlaying = player?.isPlaying == true
         val (targetUri, _) = entries[targetIndex]
+        // 切换音频只更换内容并保持暂停态，不自动播放
         loadFromUri(
             targetUri,
-            autoPlay = wasPlaying,
             onError = {
                 Toast.makeText(this, R.string.status_audio_nav_failed, Toast.LENGTH_SHORT).show()
             }
@@ -1355,7 +1378,6 @@ class MainActivity : Activity() {
         if (activePlayer.isPlaying) {
             activePlayer.pause()
             stopPlaybackService()
-            btnPlay.text = getString(R.string.play)
         } else {
             if (abLoopEnabled) {
                 val position = activePlayer.currentPosition.toLong()
@@ -1367,8 +1389,8 @@ class MainActivity : Activity() {
             }
             activePlayer.start()
             startPlaybackService()
-            btnPlay.text = getString(R.string.pause)
         }
+        syncPlayButton()
         updateTime()
     }
 
@@ -1498,7 +1520,7 @@ class MainActivity : Activity() {
 
     private fun refreshUi() {
         updateControls()
-        updateSpeedLabel()
+        updateSpeedDisplay()
         updateTabs()
         updateSourceCardVisibility()
         renderContent()
@@ -1525,7 +1547,8 @@ class MainActivity : Activity() {
 
         btnAb.isEnabled = !isBusy && hasPlayer && hasSubtitle()
 
-        btnSpeed.isEnabled = !isBusy && hasPlayer
+        btnSpeedPlus.isEnabled = !isBusy && hasPlayer
+        btnSpeedMinus.isEnabled = !isBusy && hasPlayer
         updateNavButtons()
 
         progressBar.visibility = if (isBusy) View.VISIBLE else View.GONE
