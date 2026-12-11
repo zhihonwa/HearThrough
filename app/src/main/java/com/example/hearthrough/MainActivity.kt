@@ -174,6 +174,9 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         playbackSpeed = loadPersistedSpeed()
+        // 关闭应用后再次打开：进程若因后台服务存活，旧播放器可能仍在播；
+        // 新实例先停掉遗留播放，确保"重开不自动播放"的契约成立。
+        stopStalePlayback()
         bindViews()
         setupSubtitlePadding()
         setupListeners()
@@ -1814,6 +1817,21 @@ class MainActivity : Activity() {
         }
     }
 
+    /** 停止上一个 Activity 实例遗留的播放（进程存活、应用被关闭后重开的兜底）。 */
+    private fun stopStalePlayback() {
+        val stale = StalePlayerHolder.player
+        StalePlayerHolder.player = null
+        if (stale == null) return
+        try {
+            stale.pause()
+        } catch (_: Exception) {
+        }
+        try {
+            stale.release()
+        } catch (_: Exception) {
+        }
+    }
+
     private fun setBusy(busy: Boolean) {
         isBusy = busy
         updateControls()
@@ -1839,6 +1857,16 @@ private fun formatTime(ms: Long): String {
     override fun onDestroy() {
         super.onDestroy()
         uiHandler.removeCallbacks(subtitleScrollEnd)
-        releasePlayer()
+        // 关闭应用即停止播放：播放器移交静态持有（进程因后台服务存活时，
+        // 由下次 onCreate 的 stopStalePlayback 兜底停止），并停掉播放服务。
+        StalePlayerHolder.player = player
+        player = null
+        stopPlaybackService()
     }
+}
+
+/** 跨实例持有关闭应用时的遗留播放器，供下一次启动清理。 */
+private object StalePlayerHolder {
+    @Volatile
+    var player: MediaPlayer? = null
 }
