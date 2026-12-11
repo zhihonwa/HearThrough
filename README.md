@@ -8,7 +8,6 @@
   <img src="screenshots/playwithsubtitiles.jpg" width="320" alt="听透 / HearThrough 应用截图：字幕跟随播放滚动并高亮当前句">
 </p>
 
-当前版本：**v1.20**
 
 ## 功能特性
 
