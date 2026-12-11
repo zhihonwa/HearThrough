@@ -1329,8 +1329,11 @@ class MainActivity : Activity() {
 
     /**
      * 在当前音频所在目录内切换音频（不跨目录）。
-     * delta=-1 上一个，+1 下一个；保持切换前的播放状态。
-     * 枚举失败 / 定位不到当前音频 / 目标文件无法读取时提示并保持当前状态。
+     * 无论切换前处于播放还是暂停，切换后统一重置为：
+     * - 无音频处于播放状态（载入后暂停，不自动播放）；
+     * - 播放按钮文本显示「播放」（syncPlayButton 依据 isPlaying 推导）；
+     * - 原音频的按钮选中态取消（activeTabs / AB 循环在 applyLesson / resetAbLoop 中复位）；
+     * - 播放速度恢复 1.0×（新播放器载入时自动应用）。
      */
     private fun navigateSiblingAudio(delta: Int) {
         if (isBusy || audioUri == null) return
@@ -1346,6 +1349,9 @@ class MainActivity : Activity() {
         }
         val targetIndex = index + delta
         if (targetIndex !in entries.indices) return
+        // 切换音频统一重置：播放速度恢复 1.0× 并持久化，新播放器载入时自动应用
+        playbackSpeed = 1.0
+        prefs.edit().putFloat(KEY_PLAYBACK_SPEED, 1.0f).apply()
         val (targetUri, _) = entries[targetIndex]
         // 切换音频只更换内容并保持暂停态，不自动播放
         loadFromUri(
