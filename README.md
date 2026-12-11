@@ -4,6 +4,10 @@
 
 所有音频和字幕都在设备本地处理，不会上传到服务器。
 
+<p align="center">
+  <img src="screenshots/playwithsubtitiles.jpg" width="320" alt="听透 / HearThrough 应用截图：字幕跟随播放滚动并高亮当前句">
+</p>
+
 当前版本：**v1.20**
 
 ## 功能特性
